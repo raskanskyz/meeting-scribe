@@ -14,6 +14,7 @@ import { ensureMultiOutput } from "./audio";
 import { audioEnsure, captureMode } from "./audiosetup";
 import { startMeetingReminders, testReminder } from "./reminders";
 import { createTray } from "./tray";
+import { DEEP_LINK_SCHEME, parseDeepLink } from "./deepLink";
 
 // keep userData at ~/Library/Application Support/meeting-scribe in both dev and
 // packaged builds (productName would otherwise fork settings/models)
@@ -30,6 +31,49 @@ protocol.registerSchemesAsPrivileged([
 
 let win: BrowserWindow | null = null;
 let quitting = false;
+
+// meeting-scribe:// links (see deepLink.ts). A link can arrive before the
+// window - or its renderer - exists (cold start from a link), so it waits here.
+let pendingLink: string | null = null;
+let rendererReady = false;
+
+function handleDeepLink(raw: string): void {
+  if (!win || !rendererReady) {
+    pendingLink = raw;
+    return;
+  }
+  const link = parseDeepLink(raw);
+  if (!link) return;
+  if (link.action === "stop") {
+    win.webContents.send("tray:command", "stop");
+    return;
+  }
+  win.show();
+  win.focus();
+  // same path as the reminder toast's Start: prefill, then the Record view
+  // opens the screen picker - nothing records without the user confirming
+  win.webContents.send("notify:meeting", {
+    title: link.title,
+    invitees: link.invitees,
+    start: true,
+  });
+}
+
+// macOS delivers links via open-url, which must be registered before 'ready'
+// to catch the link that launched the app
+app.on("open-url", (e, url) => {
+  e.preventDefault();
+  handleDeepLink(url);
+});
+
+if (process.defaultApp && process.argv.length >= 2) {
+  // dev (electron .): register the electron binary with the app path
+  app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME, process.execPath, [
+    path.resolve(process.argv[1]),
+  ]);
+} else {
+  app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
+}
 
 const boundsPath = () =>
   path.join(app.getPath("userData"), "window-state.json");
@@ -89,6 +133,15 @@ function createWindow(): void {
   // invisible to screen sharing, recorders and screenshots - a meeting tool
   // must never leak itself into the meeting (Settings → Privacy to disable)
   win.setContentProtection(loadSettings().hideFromCapture !== false);
+
+  win.webContents.on("did-finish-load", () => {
+    rendererReady = true;
+    if (pendingLink) {
+      const link = pendingLink;
+      pendingLink = null;
+      handleDeepLink(link);
+    }
+  });
 
   registerIpc(win);
   createTray(win);
