@@ -123,6 +123,7 @@ function createWindow(): void {
     minWidth: 860,
     minHeight: 600,
     title: "Meeting Scribe",
+    show: false,
     backgroundColor: "#101014",
     titleBarStyle: "hiddenInset",
     webPreferences: {
@@ -133,6 +134,16 @@ function createWindow(): void {
   // invisible to screen sharing, recorders and screenshots - a meeting tool
   // must never leak itself into the meeting (Settings → Privacy to disable)
   win.setContentProtection(loadSettings().hideFromCapture !== false);
+
+  // Created hidden so a cold start from a record link can stay hidden like a
+  // warm one; any other launch shows the window as before.
+  // Read now: the queue is emptied once the renderer reports ready, which can
+  // happen before the first paint.
+  const launchedByRecordLink =
+    pendingLink !== null && parseDeepLink(pendingLink)?.action === "record";
+  win.once("ready-to-show", () => {
+    if (!launchedByRecordLink) win?.show();
+  });
 
   win.webContents.ipc.on("renderer:ready", () => {
     rendererReady = true;
