@@ -82,13 +82,26 @@ const api = {
   ): Promise<RecordingMeta> => ipcRenderer.invoke("rec:finish", id, meta),
   recAbort: (id: string): Promise<void> => ipcRenderer.invoke("rec:abort", id),
   onMeetingReminder: (
-    cb: (p: { title: string; invitees: string[]; start?: boolean }) => void,
+    cb: (p: {
+      title: string;
+      invitees: string[];
+      start?: boolean;
+      skipPicker?: boolean;
+    }) => void,
   ): (() => void) => {
     const fn = (
       _e: unknown,
-      p: { title: string; invitees: string[]; start?: boolean },
+      p: {
+      title: string;
+      invitees: string[];
+      start?: boolean;
+      skipPicker?: boolean;
+    },
     ) => cb(p);
     ipcRenderer.on("notify:meeting", fn);
+    // tells main a queued meeting-scribe:// link can be delivered: sending it
+    // from did-finish-load could beat this subscription
+    ipcRenderer.send("renderer:ready");
     return () => ipcRenderer.removeListener("notify:meeting", fn);
   },
 

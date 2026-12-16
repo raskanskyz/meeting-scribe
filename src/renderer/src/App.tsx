@@ -79,6 +79,9 @@ export default function App() {
   // a start requested from outside the Record view (toast, tray, ⌘R) - the
   // view picks it up and runs its normal flow, screen picker included
   const [autoStart, setAutoStart] = useState(false);
+  // meeting-scribe://record: starts straight away, no source picker
+  const [linkStart, setLinkStart] = useState(false);
+  const [screenSourcesLoaded, setScreenSourcesLoaded] = useState(false);
   // bumped when a recording finishes or is renamed so the library refreshes
   const [libEpoch, setLibEpoch] = useState(0);
 
@@ -196,6 +199,7 @@ export default function App() {
     } catch {
       /* no sources just means the picker is empty until retried */
     }
+    setScreenSourcesLoaded(true);
   }, []);
 
   useEffect(() => {
@@ -257,6 +261,16 @@ export default function App() {
     setTitle("");
     setInvitees([]);
   }, [recorder]);
+
+  // A link start runs from a hidden window, where the Record view's source
+  // picker could never be answered, so it uses the remembered/default screen.
+  // It waits for settings, a mic and the first source list: on a cold start
+  // all three load after the link arrives.
+  useEffect(() => {
+    if (!linkStart || !settings || !micId || !screenSourcesLoaded) return;
+    setLinkStart(false);
+    void startRecording();
+  }, [linkStart, settings, micId, screenSourcesLoaded, startRecording]);
 
   const startRef = useRef(startRecording);
   startRef.current = startRecording;
@@ -332,7 +346,10 @@ export default function App() {
         setTitle(p.title);
         setInvitees(p.invitees);
         switchTabRef.current("record");
-        if (p.start) setAutoStart(true);
+        if (p.start) {
+          if (p.skipPicker) setLinkStart(true);
+          else setAutoStart(true);
+        }
       }),
     [],
   );
