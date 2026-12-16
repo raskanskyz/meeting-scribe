@@ -133,7 +133,7 @@ function createWindow(): void {
   // must never leak itself into the meeting (Settings → Privacy to disable)
   win.setContentProtection(loadSettings().hideFromCapture !== false);
 
-  win.webContents.on("did-finish-load", () => {
+  win.webContents.ipc.on("renderer:ready", () => {
     rendererReady = true;
     if (pendingLink) {
       const link = pendingLink;

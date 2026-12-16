@@ -89,6 +89,9 @@ const api = {
       p: { title: string; invitees: string[]; start?: boolean },
     ) => cb(p);
     ipcRenderer.on("notify:meeting", fn);
+    // tells main a queued meeting-scribe:// link can be delivered: sending it
+    // from did-finish-load could beat this subscription
+    ipcRenderer.send("renderer:ready");
     return () => ipcRenderer.removeListener("notify:meeting", fn);
   },
 

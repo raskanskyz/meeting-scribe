@@ -208,12 +208,14 @@ export default function RecordView({
 
   // starts requested from outside this view run the exact same flow -
   // including the "what should be recorded?" picker
+  // The request stays pending until a mic is known: on a cold start the device
+  // list loads after the link arrives, and clearing the flag early dropped it.
   useEffect(() => {
-    if (!autoStart) return;
+    if (!autoStart || !micId) return;
     onAutoStarted();
-    if (status === "idle" && micId) void handleStart();
+    if (status === "idle") void handleStart();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoStart]);
+  }, [autoStart, micId]);
 
   const handleStart = async () => {
     lastLoudRef.current = Date.now();
