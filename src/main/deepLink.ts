@@ -5,7 +5,8 @@
  *    meeting-scribe://stop
  *
  *  `record` goes through the Record view exactly like the reminder toast's
- *  Start button, so the screen picker still asks before anything is captured. */
+ *  Start button: capture begins at once (system audio tap, no screen picker)
+ *  and the window is not shown. */
 export type DeepLink =
   | { action: "record"; title: string; invitees: string[] }
   | { action: "stop" };

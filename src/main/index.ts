@@ -48,10 +48,9 @@ function handleDeepLink(raw: string): void {
     win.webContents.send("tray:command", "stop");
     return;
   }
-  win.show();
-  win.focus();
   // same path as the reminder toast's Start: prefill, then the Record view
-  // opens the screen picker - nothing records without the user confirming
+  // starts at once (system audio tap, no picker). The window stays hidden,
+  // like the tray's Start recording, so a link never steals focus.
   win.webContents.send("notify:meeting", {
     title: link.title,
     invitees: link.invitees,
