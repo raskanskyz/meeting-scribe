@@ -4,9 +4,9 @@
  *    meeting-scribe://record?title=Daily%20standup&invitees=Dana,Eran
  *    meeting-scribe://stop
  *
- *  `record` goes through the Record view exactly like the reminder toast's
- *  Start button: capture begins at once (system audio tap, no screen picker)
- *  and the window is not shown. */
+ *  `record` prefills the Record view like the reminder toast's Start button,
+ *  but skips the in-app source picker and records the remembered or default
+ *  screen; the window is not shown. */
 export type DeepLink =
   | { action: "record"; title: string; invitees: string[] }
   | { action: "stop" };
