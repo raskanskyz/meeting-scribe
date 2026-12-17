@@ -27,6 +27,7 @@ function recordingApp(t, model) {
   const handlers = new Map();
   const calls = [];
   const events = [];
+  const captureStates = [];
   let complete;
   const finished = new Promise((resolve) => { complete = resolve; });
   const mocks = {
@@ -36,6 +37,7 @@ function recordingApp(t, model) {
     },
     "./audiosetup": { captureMode: () => "loopback" },
     "./tray": { setTrayRecording: () => {} },
+    "./captureStatus": { setCaptureRecording: (rec) => captureStates.push(rec) },
     "./sidecar": { runSidecar: (args) => {
       calls.push(args);
       // The batch job must see flushed audio and persisted recording metadata.
@@ -61,7 +63,7 @@ function recordingApp(t, model) {
   });
   return {
     invoke: (name, ...args) => handlers.get(name)(null, ...args),
-    recordingsDir, calls, events, complete,
+    recordingsDir, calls, events, complete, captureStates,
   };
 }
 
@@ -99,6 +101,14 @@ test("abort deletes the take without starting transcription", async (t) => {
   await app.invoke("rec:abort", id);
   assert.equal(fs.existsSync(path.join(app.recordingsDir, id)), false);
   assert.equal(app.calls.length, 0);
+});
+
+test("capture status follows recording begin and abort", async (t) => {
+  const app = recordingApp(t, "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx");
+  const { id } = await app.invoke("rec:begin");
+  assert.deepEqual(app.captureStates, [true]);
+  await app.invoke("rec:abort", id);
+  assert.deepEqual(app.captureStates, [true, false]);
 });
 
 test("old settings fields and live preview files do not prevent loading recordings", async (t) => {

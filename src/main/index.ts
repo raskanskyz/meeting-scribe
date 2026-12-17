@@ -14,6 +14,10 @@ import { ensureMultiOutput } from "./audio";
 import { audioEnsure, captureMode } from "./audiosetup";
 import { startMeetingReminders, testReminder } from "./reminders";
 import { createTray } from "./tray";
+import {
+  CAPTURE_STATUS_SOCKET,
+  startCaptureStatusServer,
+} from "./captureStatus";
 import { DEEP_LINK_SCHEME, parseDeepLink } from "./deepLink";
 
 // keep userData at ~/Library/Application Support/meeting-scribe in both dev and
@@ -218,6 +222,9 @@ app.whenReady().then(async () => {
       void ensureMultiOutput(s.outputDevice);
   }
 
+  startCaptureStatusServer(
+    path.join(app.getPath("userData"), CAPTURE_STATUS_SOCKET),
+  );
   createWindow();
 
   // reopen on a real dock-icon click only. hasVisibleWindows is true when a
