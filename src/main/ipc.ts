@@ -27,6 +27,7 @@ import {
 import { audioEnsure, audioStatus, captureMode } from "./audiosetup";
 import { validateHfToken } from "./hf";
 import { setTrayRecording } from "./tray";
+import { setCaptureRecording } from "./captureStatus";
 import { recordingFolder } from "./recordingFolder";
 import { collectScreenContext, type ScreenContext } from "./screenContext";
 import {
@@ -314,6 +315,7 @@ export function registerIpc(win: BrowserWindow): void {
   // recording state on the dock + window title, visible from any tab or app
   const markRecording = (rec: boolean) => {
     setTrayRecording(win, rec);
+    setCaptureRecording(rec);
     app.dock?.setBadge(rec ? "REC" : "");
     if (!win.isDestroyed())
       win.setTitle(rec ? "● Recording - Meeting Scribe" : "Meeting Scribe");
