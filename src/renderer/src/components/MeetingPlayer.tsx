@@ -108,7 +108,7 @@ export default function MeetingPlayer({
         <button
           key={t}
           className={`badge track-toggle${muted[t] ? " muted" : ""}`}
-          data-ch={t === "mic" ? "me" : "them"}
+          data-ch={t === "mic" ? "mic" : "call"}
           title={muted[t] ? "Unmute this track" : "Mute this track"}
           onClick={() => {
             const el = els.current[t];
@@ -116,7 +116,7 @@ export default function MeetingPlayer({
             setMuted((m) => ({ ...m, [t]: !m[t] }));
           }}
         >
-          {t === "mic" ? "Me" : "Them"}
+          {t === "mic" ? "Mic" : "Call audio"}
         </button>
       ))}
       {tracks.map((t, i) => (

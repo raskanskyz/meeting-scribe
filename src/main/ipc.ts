@@ -63,6 +63,7 @@ const DEFAULT_SETTINGS: Settings = {
   diarize: true,
   hfToken: "",
   matchThreshold: 0.55,
+  ownerName: "Eran",
   claudeBinary: "",
   provider: "claude",
   summaryModel: "sonnet",
@@ -488,6 +489,7 @@ export function registerIpc(win: BrowserWindow): void {
       await fsp.mkdir(cache, { recursive: true });
       args.push("--diarize-cache", cache, "--voiceprints", voiceprintsPath());
       args.push("--match-threshold", String(s.matchThreshold));
+      if (s.ownerName) args.push("--owner", s.ownerName);
     }
     const { promise } = runSidecar(
       args,
@@ -510,6 +512,9 @@ export function registerIpc(win: BrowserWindow): void {
   }
 
   ipcMain.handle("settings:get", () => loadSettings());
+  ipcMain.handle("voiceprints:names", async () =>
+    Object.keys((await readJson<Record<string, unknown>>(voiceprintsPath())) ?? {}).sort(),
+  );
   ipcMain.handle("settings:set", async (_e, patch: Partial<Settings>) => {
     const next = { ...loadSettings(), ...patch };
     await fsp.writeFile(settingsPath(), JSON.stringify(next, null, 2));

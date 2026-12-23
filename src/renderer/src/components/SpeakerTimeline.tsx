@@ -125,7 +125,7 @@ export default function SpeakerTimeline({
     return () => el.removeEventListener("wheel", onWheel);
   }, [duration]);
 
-  // the clusters behind a lane: from its segments, else by name ("Me" has none)
+  // the clusters behind a lane: from its segments, else by name (a name with no segments has none)
   const clustersOf = (l: Lane) => {
     const fromSegs = [
       ...new Set(l.segs.map((s) => s.cluster).filter((c): c is string => !!c)),

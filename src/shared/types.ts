@@ -12,6 +12,9 @@ export interface Settings {
   hfToken: string;
   /** minimum cosine similarity for a voice to match a saved voiceprint (0–1) */
   matchThreshold: number;
+  /** enrolled voiceprint name that is the person running this app; always counts as invited
+   *  and takes the mic voice no voiceprint claims */
+  ownerName: string;
   /** which AI command-line tool does polish and summaries */
   provider: ProviderId;
   /** path to the Claude Code CLI ('' auto-detects from PATH and common installs) */
@@ -43,7 +46,7 @@ export interface Settings {
   systemCapture: "auto" | "loopback" | "blackhole";
 }
 
-/** How the meeting ("them") track is captured. `loopback` taps the system audio
+/** How the call-audio track is captured. `loopback` taps the system audio
  *  directly via ScreenCaptureKit/CATap - no driver, no output switching.
  *  `blackhole` is the legacy virtual-device route, kept for macOS < 14.2. */
 export type SystemCaptureMode = "loopback" | "blackhole";

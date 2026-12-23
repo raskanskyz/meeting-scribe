@@ -22,6 +22,7 @@ import type {
 
 const api = {
   getSettings: (): Promise<Settings> => ipcRenderer.invoke("settings:get"),
+  voiceprintNames: (): Promise<string[]> => ipcRenderer.invoke("voiceprints:names"),
   setSettings: (patch: Partial<Settings>): Promise<Settings> =>
     ipcRenderer.invoke("settings:set", patch),
   pickFolder: (): Promise<string | null> =>

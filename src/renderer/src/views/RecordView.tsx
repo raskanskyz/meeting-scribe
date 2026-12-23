@@ -501,28 +501,28 @@ export default function RecordView({
         </div>
 
         <div className="strips">
-          <section className="strip" data-ch="me">
+          <section className="strip" data-ch="mic">
             <div className="strip-head">
               <span className="strip-title">
                 <span className="ch-dot" />
-                Me - Mic
+                Mic
               </span>
             </div>
             <Waveform
               analyser={analysers.mic ?? null}
-              color={CHANNEL_COLORS.me}
+              color={CHANNEL_COLORS.mic}
             />
             <div className="strip-foot">{deviceSelect(micId, setMicId)}</div>
           </section>
 
           <section
             className={captureSystem ? "strip" : "strip off"}
-            data-ch="them"
+            data-ch="call"
           >
             <div className="strip-head">
               <span className="strip-title">
                 <span className="ch-dot" />
-                Them - Meeting
+                Call audio
               </span>
               <label
                 title={
@@ -542,7 +542,7 @@ export default function RecordView({
             </div>
             <Waveform
               analyser={captureSystem ? (analysers.system ?? null) : null}
-              color={CHANNEL_COLORS.them}
+              color={CHANNEL_COLORS.call}
               onLevel={recording ? onSystemLevel : undefined}
             />
             <div className="strip-foot">
