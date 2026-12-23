@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { CallSilenceWatch } from "../../../shared/callSilence";
 import type { SystemCaptureMode, TrackName } from "../../../shared/types";
 
 export type RecStatus = "idle" | "recording" | "paused" | "saving";
@@ -122,6 +123,7 @@ export function useRecorder() {
   // why the meeting track is missing, when the mic still recorded fine
   const [systemError, setSystemError] = useState("");
   const [screenWarning, setScreenWarning] = useState("");
+  const [callSilent, setCallSilent] = useState(false);
   const [analysers, setAnalysers] = useState<
     Partial<Record<TrackName, AnalyserNode>>
   >({});
@@ -144,6 +146,37 @@ export function useRecorder() {
     }, 250);
     return () => clearInterval(iv);
   }, [status]);
+
+  // lost call audio is exact zeros while the mic keeps hearing the room
+  useEffect(() => {
+    const sys = analysers.system;
+    const mic = analysers.mic;
+    if (status !== "recording" || !sys || !mic) return;
+    const watch = new CallSilenceWatch();
+    const sysBuf = new Float32Array(sys.fftSize);
+    const micBuf = new Float32Array(mic.fftSize);
+    const peak = (a: AnalyserNode, buf: Float32Array<ArrayBuffer>) => {
+      a.getFloatTimeDomainData(buf);
+      let p = 0;
+      for (const v of buf) p = Math.max(p, Math.abs(v));
+      return p;
+    };
+    // the analyser window is ~21 ms; 20 ms polling sees every sample once
+    let lastSilent = false;
+    const iv = setInterval(() => {
+      const s = watch.feed(Date.now(), peak(sys, sysBuf), peak(mic, micBuf));
+      if (s !== lastSilent) {
+        lastSilent = s;
+        setCallSilent(s);
+        void api.recCallSilent(s);
+      }
+    }, 20);
+    return () => {
+      clearInterval(iv);
+      setCallSilent(false);
+      void api.recCallSilent(false);
+    };
+  }, [status, analysers]);
 
   const start = useCallback(
     async (
@@ -365,6 +398,7 @@ export function useRecorder() {
     captureMode,
     systemError,
     screenWarning,
+    callSilent,
     analysers,
     start,
     pause,

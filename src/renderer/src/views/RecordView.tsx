@@ -100,6 +100,7 @@ export default function RecordView({
     captureMode,
     systemError,
     screenWarning,
+    callSilent,
     analysers,
     pause,
     resume,
@@ -354,11 +355,19 @@ export default function RecordView({
         </div>
       )}
 
-      {recording && captureSystem && systemSilent && (
+      {recording && captureSystem && systemSilent && !callSilent && (
         <div className="warn-banner">
           {loopback
             ? "Meeting audio is silent - check your Mac isn't muted and that the meeting is playing through this Mac's output."
             : "Meeting audio is silent - check that your Mac's sound output is the Multi-Output Device that includes BlackHole."}
+        </div>
+      )}
+
+      {recording && callSilent && (
+        <div className="warn-banner">
+          Call audio has been silent for over a minute while your mic is still
+          active. The meeting's audio source may have been lost - anything the
+          other side says now is not being recorded on the call track.
         </div>
       )}
 

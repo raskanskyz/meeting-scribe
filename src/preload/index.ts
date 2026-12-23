@@ -83,6 +83,9 @@ const api = {
     meta: Omit<RecordingMeta, "id" | "hasTranscript">,
   ): Promise<RecordingMeta> => ipcRenderer.invoke("rec:finish", id, meta),
   recAbort: (id: string): Promise<void> => ipcRenderer.invoke("rec:abort", id),
+  /** tell the tray whether the call audio has gone silent mid-recording */
+  recCallSilent: (silent: boolean): Promise<void> =>
+    ipcRenderer.invoke("rec:callSilent", silent),
   onMeetingReminder: (
     cb: (p: {
       title: string;

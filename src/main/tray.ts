@@ -15,6 +15,9 @@ let recording = false;
 // recording away either: the status item lives in the shared menu bar, so it
 // keeps the plain idle look and only the menu's Start/Stop item tells
 let discreet = false;
+// call audio went digitally silent mid-recording; shown in the menu and
+// tooltip text only, so it stays safe while the app is hidden from capture
+let callSilent = false;
 
 export const isRecording = (): boolean => recording;
 
@@ -38,6 +41,14 @@ function rebuildMenu(win: BrowserWindow): void {
             label: "Start recording",
             click: () => win.webContents.send("tray:command", "start"),
           },
+      ...(recording && callSilent
+        ? [
+            {
+              label: "⚠ Call audio has gone silent - check the audio source",
+              enabled: false,
+            },
+          ]
+        : []),
       { type: "separator" },
       {
         label: "Open Meeting Scribe",
@@ -73,7 +84,19 @@ function applyTrayState(): void {
   tray.setImage(
     showRec ? icon(REC_1X, REC_2X, false) : icon(IDLE_1X, IDLE_2X, true),
   );
-  tray.setToolTip(showRec ? "Meeting Scribe - recording" : "Meeting Scribe");
+  const warn = recording && callSilent ? " - call audio silent" : "";
+  tray.setToolTip(
+    showRec
+      ? `Meeting Scribe - recording${warn}`
+      : `Meeting Scribe${warn}`,
+  );
+}
+
+export function setTrayCallSilent(win: BrowserWindow, silent: boolean): void {
+  if (callSilent === silent) return;
+  callSilent = silent;
+  applyTrayState();
+  rebuildMenu(win);
 }
 
 export function setTrayRecording(

@@ -36,7 +36,7 @@ function recordingApp(t, model) {
       ipcMain: { handle: (name, fn) => handlers.set(name, fn), on: () => {} },
     },
     "./audiosetup": { captureMode: () => "loopback" },
-    "./tray": { setTrayRecording: () => {} },
+    "./tray": { setTrayRecording: () => {}, setTrayCallSilent: () => {} },
     "./captureStatus": { setCaptureRecording: (rec) => captureStates.push(rec) },
     "./sidecar": { runSidecar: (args) => {
       calls.push(args);

@@ -26,7 +26,7 @@ import {
 } from "./audio";
 import { audioEnsure, audioStatus, captureMode } from "./audiosetup";
 import { validateHfToken } from "./hf";
-import { setTrayRecording } from "./tray";
+import { setTrayCallSilent, setTrayRecording } from "./tray";
 import { setCaptureRecording } from "./captureStatus";
 import { recordingFolder } from "./recordingFolder";
 import { collectScreenContext, type ScreenContext } from "./screenContext";
@@ -325,6 +325,7 @@ export function registerIpc(win: BrowserWindow): void {
   };
   const markRecording = (rec: boolean) => {
     recNow = rec;
+    if (!rec) setTrayCallSilent(win, false);
     setCaptureRecording(rec);
     showRecIndicators(loadSettings().hideFromCapture !== false);
     if (!win.isDestroyed())
@@ -758,6 +759,10 @@ export function registerIpc(win: BrowserWindow): void {
 
     markRecording(true);
     return { id, mode };
+  });
+
+  ipcMain.handle("rec:callSilent", (_e, silent: boolean) => {
+    if (recNow) setTrayCallSilent(win, silent === true);
   });
 
   // recorder failed to start after rec:begin - clean up the empty session
