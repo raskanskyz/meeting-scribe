@@ -18,9 +18,11 @@ export default function SettingsView({ settings, onChange }: Props) {
   const savedTimer = useRef<number | undefined>(undefined);
 
   const [audio, setAudio] = useState<AudioSetupStatus | null>(null);
+  const [voices, setVoices] = useState<string[]>([]);
 
   useEffect(() => {
     api.downloadedModels().then(setDownloaded);
+    api.voiceprintNames().then(setVoices);
     return () => clearTimeout(savedTimer.current);
   }, []);
 
@@ -224,6 +226,29 @@ export default function SettingsView({ settings, onChange }: Props) {
               save({ hfToken: e.target.value.trim() })
             }
           />
+        </div>
+        <div className="field">
+          <label>Your name</label>
+          <select
+            value={settings.ownerName}
+            style={{ maxWidth: 260 }}
+            onChange={(e) => save({ ownerName: e.target.value })}
+          >
+            <option value="">Not set</option>
+            {[...new Set([...voices, settings.ownerName].filter(Boolean))].map(
+              (n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ),
+            )}
+          </select>
+          <p className="hint" style={{ marginTop: 8 }}>
+            Which saved voiceprint is you. You always count as invited, and if
+            none of the voices on your mic matches a voiceprint, the one
+            talking most is named after you. Applies to the next
+            transcription.
+          </p>
         </div>
         <div className="field">
           <label>Voice recognition strictness</label>

@@ -22,8 +22,8 @@
   --ink-faint: #7a7d89;
 
   /* channels + signal */
-  --me: #f5a524;
-  --them: #38bdf8;
+  --mic: #f5a524;
+  --call: #38bdf8;
   --rec: #ff453a;
   --ok: #46d18a;
 
@@ -111,11 +111,11 @@ body {
 }
 .mark span:nth-child(1) {
   width: 100%;
-  background: var(--me);
+  background: var(--mic);
 }
 .mark span:nth-child(2) {
   width: 64%;
-  background: var(--them);
+  background: var(--call);
 }
 
 .brand-text {
@@ -183,7 +183,7 @@ body {
   width: 3px;
   height: 17px;
   border-radius: 3px;
-  background: linear-gradient(180deg, var(--me), var(--them));
+  background: linear-gradient(180deg, var(--mic), var(--call));
 }
 
 /* persistent recording indicator - visible from every tab */
@@ -197,8 +197,8 @@ body {
   overflow: hidden;
 }
 .rec-pill.paused {
-  border-color: color-mix(in srgb, var(--me) 45%, var(--line));
-  background: color-mix(in srgb, var(--me) 9%, transparent);
+  border-color: color-mix(in srgb, var(--mic) 45%, var(--line));
+  background: color-mix(in srgb, var(--mic) 9%, transparent);
 }
 .rec-pill button {
   display: inline-flex;
@@ -213,7 +213,7 @@ body {
   padding: 7px 10px;
 }
 .rec-pill.paused button {
-  color: var(--me);
+  color: var(--mic);
 }
 .rec-pill-time {
   flex: 1;
@@ -382,11 +382,11 @@ body {
   animation: pulse 1.4s ease-in-out infinite;
 }
 .tally.paused {
-  color: var(--me);
+  color: var(--mic);
 }
 .tally.paused .lamp {
-  background: var(--me);
-  box-shadow: 0 0 8px var(--me);
+  background: var(--mic);
+  box-shadow: 0 0 8px var(--mic);
 }
 @keyframes pulse {
   50% {
@@ -468,7 +468,7 @@ body {
   font-weight: 500;
 }
 .deck-name:focus {
-  border-bottom-color: color-mix(in srgb, var(--them) 55%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--call) 55%, transparent);
 }
 
 .transport {
@@ -602,11 +602,11 @@ body {
   padding: 12px 14px 13px;
   transition: opacity 0.2s;
 }
-.strip[data-ch="me"] {
-  --ch: var(--me);
+.strip[data-ch="mic"] {
+  --ch: var(--mic);
 }
-.strip[data-ch="them"] {
-  --ch: var(--them);
+.strip[data-ch="call"] {
+  --ch: var(--call);
 }
 .strip.off {
   opacity: 0.5;
@@ -778,11 +778,11 @@ button:disabled {
   padding-left: 20px;
   --ch: var(--ink-dim);
 }
-.track[data-ch="me"] {
-  --ch: var(--me);
+.track[data-ch="mic"] {
+  --ch: var(--mic);
 }
-.track[data-ch="them"] {
-  --ch: var(--them);
+.track[data-ch="call"] {
+  --ch: var(--call);
 }
 .track::before {
   content: "";
@@ -865,7 +865,7 @@ select:hover {
 }
 
 input[type="checkbox"] {
-  accent-color: var(--them);
+  accent-color: var(--call);
   width: 14px;
   height: 14px;
 }
@@ -886,9 +886,9 @@ input[type="checkbox"] {
 }
 
 .warn-banner {
-  background: color-mix(in srgb, var(--me) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--me) 40%, transparent);
-  color: color-mix(in srgb, var(--me) 55%, var(--ink));
+  background: color-mix(in srgb, var(--mic) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mic) 40%, transparent);
+  color: color-mix(in srgb, var(--mic) 55%, var(--ink));
   border-radius: var(--radius-sm);
   padding: 11px 14px;
   margin-bottom: 14px;
@@ -949,7 +949,7 @@ input[type="checkbox"] {
 }
 
 input[type="range"] {
-  accent-color: var(--them);
+  accent-color: var(--call);
 }
 
 /* ─── library ─────────────────────────────────────────────── */
@@ -986,7 +986,7 @@ input[type="range"] {
   transition: border-color 0.15s;
 }
 .lib-search:focus-within {
-  border-color: color-mix(in srgb, var(--them) 55%, var(--line));
+  border-color: color-mix(in srgb, var(--call) 55%, var(--line));
 }
 .lib-search input {
   flex: 1;
@@ -1044,7 +1044,7 @@ input[type="range"] {
     var(--panel);
 }
 .rec-row:focus-visible {
-  border-color: var(--them);
+  border-color: var(--call);
 }
 .rec-row-main {
   flex: 1;
@@ -1102,8 +1102,8 @@ input[type="range"] {
   border-radius: 4px;
   background: linear-gradient(
     90deg,
-    var(--them),
-    color-mix(in srgb, var(--them) 60%, var(--me))
+    var(--call),
+    color-mix(in srgb, var(--call) 60%, var(--mic))
   );
   background-size: 200% 100%;
   transition: width 0.3s;
@@ -1256,7 +1256,7 @@ button.tx-jump:hover {
 }
 .player-seek {
   flex: 1;
-  accent-color: var(--them);
+  accent-color: var(--call);
   height: 4px;
   cursor: pointer;
 }
@@ -1270,11 +1270,11 @@ button.tx-jump:hover {
     opacity 0.15s,
     border-color 0.15s;
 }
-.track-toggle[data-ch="me"] {
-  --ch: var(--me);
+.track-toggle[data-ch="mic"] {
+  --ch: var(--mic);
 }
-.track-toggle[data-ch="them"] {
-  --ch: var(--them);
+.track-toggle[data-ch="call"] {
+  --ch: var(--call);
 }
 .track-toggle {
   border-color: color-mix(in srgb, var(--ch) 45%, var(--line));
@@ -1606,7 +1606,7 @@ button.tl-name:hover .tl-name-text {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--them);
+  background: var(--call);
 }
 .sum-panel li strong {
   color: var(--ink);
@@ -1643,14 +1643,14 @@ button.tl-name:hover .tl-name-text {
 .badge-btn {
   background: none;
   cursor: pointer;
-  color: var(--them);
-  border-color: color-mix(in srgb, var(--them) 40%, var(--line));
+  color: var(--call);
+  border-color: color-mix(in srgb, var(--call) 40%, var(--line));
   transition:
     border-color 0.15s,
     background 0.15s;
 }
 .badge-btn:hover {
-  background: color-mix(in srgb, var(--them) 10%, transparent);
+  background: color-mix(in srgb, var(--call) 10%, transparent);
 }
 .badge-btn.ok {
   color: var(--ok);
@@ -1706,7 +1706,7 @@ button.icon:hover {
 
 .inline-edit {
   background: var(--well);
-  border: 1px solid color-mix(in srgb, var(--them) 45%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--call) 45%, var(--line));
   color: var(--ink);
   border-radius: 6px;
   padding: 4px 9px;
@@ -1715,7 +1715,7 @@ button.icon:hover {
 }
 .inline-edit:focus {
   outline: none;
-  border-color: var(--them);
+  border-color: var(--call);
 }
 
 /* ─── settings fields ─────────────────────────────────────── */
@@ -1757,11 +1757,11 @@ button.icon:hover {
 }
 .field input:not([type="checkbox"]):focus {
   outline: none;
-  border-color: color-mix(in srgb, var(--them) 55%, var(--line));
+  border-color: color-mix(in srgb, var(--call) 55%, var(--line));
 }
 
 :focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--them) 70%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--call) 70%, transparent);
   outline-offset: 2px;
 }
 
@@ -1830,7 +1830,7 @@ button.icon:hover {
 }
 .src-item:hover,
 .src-item:focus-visible {
-  border-color: var(--them);
+  border-color: var(--call);
 }
 .src-item img,
 .src-thumb-loading {
@@ -1936,7 +1936,7 @@ button.icon:hover {
   background: var(--ink-faint);
 }
 .wizard-dots .dot.active {
-  background: var(--them);
+  background: var(--call);
 }
 .wizard-foot {
   display: flex;
@@ -1970,8 +1970,8 @@ button.icon:hover {
   border-color: #3a3d49;
 }
 .wiz-choice.active {
-  border-color: var(--them);
-  box-shadow: 0 0 0 1px var(--them);
+  border-color: var(--call);
+  box-shadow: 0 0 0 1px var(--call);
 }
 .wiz-choice-title {
   font-weight: 600;
@@ -2011,7 +2011,7 @@ button.icon:hover {
   background: none;
   border: none;
   padding: 0;
-  color: var(--them);
+  color: var(--call);
   font-size: inherit;
   font-family: inherit;
   cursor: pointer;

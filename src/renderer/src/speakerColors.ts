@@ -7,6 +7,6 @@ export const SPEAKER_COLORS = [
   "#c084fc",
 ];
 
-// the two channel identities - must match --me / --them in styles.css
+// the two channel identities - must match --mic / --call in styles.css
 // (canvas + inline SVG can't read CSS custom properties cheaply)
-export const CHANNEL_COLORS = { me: "#f5a524", them: "#38bdf8" } as const;
+export const CHANNEL_COLORS = { mic: "#f5a524", call: "#38bdf8" } as const;
