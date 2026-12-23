@@ -13,6 +13,7 @@ import type {
   RecordingMeta,
   ScreenSourcesResult,
   Settings,
+  ReidentifyResult,
   SpeakerInfo,
   SummaryResult,
   SystemCaptureMode,
@@ -151,6 +152,9 @@ const api = {
     name: string,
   ): Promise<SpeakerInfo[] | null> =>
     ipcRenderer.invoke("speakers:rename", id, cluster, name),
+
+  reidentifySpeakers: (id: string): Promise<ReidentifyResult> =>
+    ipcRenderer.invoke("speakers:reidentify", id),
 
   startTranscribe: (id: string, language?: string): Promise<number> =>
     ipcRenderer.invoke("transcribe:start", id, language),

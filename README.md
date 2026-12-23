@@ -52,7 +52,9 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
 - **Speaker identification** - NVIDIA Nemotron 3 Diarization (CoreML, via a
   FluidAudio Swift sidecar) splits the meeting track into up to 8 speakers;
   a voiceprint registry (pyannote embeddings) auto-names people it has heard
-  before, and renaming a speaker once enrolls them for future meetings.
+  before, and renaming a speaker once enrolls them for future meetings. **Re-identify
+  speakers** on a meeting re-names it from its saved voice data with the current
+  voiceprints and your name setting (no audio is re-processed; text edits stay).
 - **AI polish & summaries** - if a supported AI CLI is installed
   ([Claude Code](https://claude.com/claude-code) or
   [Codex](https://developers.openai.com/codex/cli)), transcripts get an

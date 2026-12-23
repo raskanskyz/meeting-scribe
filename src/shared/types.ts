@@ -213,6 +213,13 @@ export interface RecordingMeta {
   hasScreen?: boolean;
 }
 
+/** Outcome of re-naming a saved meeting's speakers; `meta` is the updated sidecar meta */
+export interface ReidentifyResult {
+  changed: boolean;
+  meta: RecordingMeta | null;
+  error?: string;
+}
+
 export interface SpeakerInfo {
   cluster: string;
   name: string;

@@ -50,6 +50,7 @@ import type {
   RecordingMeta,
   ScreenSourcesResult,
   Settings,
+  ReidentifyResult,
   SpeakerInfo,
   SummaryResult,
   TrackName,
@@ -994,6 +995,47 @@ export function registerIpc(win: BrowserWindow): void {
         }
       }
       return sanitizeSpeakers(list);
+    },
+  );
+
+  // Re-name speakers from the saved embeddings with today's voiceprints and
+  // owner setting; no audio, diarization or transcription runs.
+  ipcMain.handle(
+    "speakers:reidentify",
+    async (_e, id: string): Promise<ReidentifyResult> => {
+      const s = loadSettings();
+      const dir = path.join(s.recordingsDir, id);
+      const args = [
+        "reidentify",
+        "--dir",
+        dir,
+        "--voiceprints",
+        voiceprintsPath(),
+        "--match-threshold",
+        String(s.matchThreshold),
+      ];
+      if (s.ownerName) args.push("--owner", s.ownerName);
+      let error: string | undefined;
+      let changed = false;
+      const { promise } = runSidecar(
+        args,
+        (ev) => {
+          if (ev.type === "error") error = String(ev.message);
+          if (ev.type === "reidentified") changed = ev.changed === true;
+        },
+        sidecarEnv(s),
+      );
+      const code = await promise;
+      if (code !== 0 || error)
+        return {
+          changed: false,
+          meta: null,
+          error: error ?? `speaker naming exited with code ${code}`,
+        };
+      return {
+        changed,
+        meta: await readJson<RecordingMeta>(path.join(dir, "meta.json")),
+      };
     },
   );
 

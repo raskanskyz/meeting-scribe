@@ -14,6 +14,8 @@ Commands:
   download   --repo <hf-repo> --dest <dir>
   transcribe --dir <recording-dir> --model-dir <dir> --language <code>
              [--diarize-cache <dir>] [--voiceprints <path>] [--match-threshold <0-1>]
+  reidentify --dir <recording-dir> [--voiceprints <path>] [--match-threshold <0-1>]
+             [--owner <name>]   re-name speakers from speakers.json; no audio
 """
 import argparse
 import difflib
@@ -864,6 +866,110 @@ def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
     )
 
 
+def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MATCH_THRESHOLD,
+               owner: str | None = None) -> dict:
+    """Re-run speaker naming for a saved recording from the embeddings in speakers.json.
+
+    Uses today's voiceprints and owner setting, and the meeting's invitees plus the
+    owner as the roster. No audio is read: only the speaker fields of
+    transcript.json, transcript.md and meta.json (plus speakers.json's chips)
+    change, so polish edits to the text stay. Returns {"changed", "speakers"}."""
+    rec = Path(rec_dir)
+    segs = json.loads((rec / "transcript.json").read_text())
+    chips_path, meta_path = rec / "speakers.json", rec / "meta.json"
+    chips = json.loads(chips_path.read_text()) if chips_path.exists() else []
+    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    voiceprints = {}
+    if voiceprints_path and Path(voiceprints_path).exists():
+        voiceprints = json.loads(Path(voiceprints_path).read_text())
+
+    allowed, invitees = None, meta.get("invitees") or []
+    if invitees and voiceprints:
+        allowed = roster_allowed(invitees, voiceprints, owner)
+
+    # Segments of a merged cluster carry a cluster id other than the chip's, so
+    # they find their chip by current name, preferring the same track's chip.
+    def chip_for(seg):
+        same = [c for c in chips if c["name"] == seg["speaker"]]
+        for c in same:
+            if c["cluster"] == seg.get("cluster"):
+                return c
+        track = str(seg.get("cluster", "")).startswith("mic:")
+        for c in same:
+            if c["cluster"].startswith("mic:") == track:
+                return c
+        return same[0] if same else None
+
+    keyed = [chip_for(seg) for seg in segs]
+    talk = {}
+    for seg, chip in zip(segs, keyed):
+        if chip is not None:
+            talk[chip["cluster"]] = talk.get(chip["cluster"], 0.0) + seg["end"] - seg["start"]
+
+    new_name = {}  # chip cluster -> (name, matched)
+    for want_mic in (False, True):
+        group = [c for c in chips if c["cluster"] in talk
+                 and c["cluster"].startswith("mic:") == want_mic and c.get("embedding")]
+        named = name_clusters([c["cluster"] for c in group],
+                              {c["cluster"]: c["embedding"] for c in group},
+                              voiceprints, threshold, allowed)
+        for c in group:
+            name, matched = named[c["cluster"]]
+            # a hand-typed name the voiceprints no longer reproduce stays
+            if not matched and c["matched"] and not PLACEHOLDER.match(c["name"]) \
+                    and c["name"] not in ("Me", "Them"):
+                name, matched = c["name"], True
+            new_name[c["cluster"]] = (name, matched)
+        if want_mic and owner:
+            names = {new_name[c["cluster"]][0].casefold() for c in group}
+            unnamed = [c["cluster"] for c in group if not new_name[c["cluster"]][1]]
+            if group and owner.casefold() not in names and unnamed:
+                top = max(unnamed, key=lambda k: talk[k])
+                new_name[top] = (owner, True)
+
+    # identities: one per chip, else one per leftover label (call-audio fallbacks)
+    ident = []
+    for seg, chip in zip(segs, keyed):
+        if chip is not None and chip["cluster"] in new_name:
+            ident.append(("chip", chip["cluster"]))
+        elif owner and (seg.get("cluster") == "mic" or seg["speaker"] == "Me"):
+            ident.append(("name", owner))
+        else:
+            ident.append(("raw", seg["speaker"]))
+    label, placeholders = {}, 0
+    for kind, key in ident:
+        if (kind, key) in label:
+            continue
+        name, matched = new_name[key] if kind == "chip" else (key, not PLACEHOLDER.match(key))
+        if not matched:
+            placeholders += 1
+            name = f"Speaker {placeholders}"
+        label[(kind, key)] = name
+
+    new_speakers = [label[i] for i in ident]
+    changed = new_speakers != [seg["speaker"] for seg in segs]
+    roster = list(dict.fromkeys(new_speakers))
+    if changed:
+        for seg, name in zip(segs, new_speakers):
+            seg["speaker"] = name
+        (rec / "transcript.json").write_text(
+            json.dumps(segs, ensure_ascii=False, indent=1), encoding="utf-8")
+        (rec / "transcript.md").write_text(
+            transcript_md(meta, rec.name, segs), encoding="utf-8")
+        meta["speakers"], meta["attendees"] = roster, len(roster)
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        for c in chips:
+            if ("chip", c["cluster"]) in label:
+                c["name"] = label[("chip", c["cluster"])]
+                c["matched"] = new_name[c["cluster"]][1]
+        chips = [c for c in chips if c["name"] in roster]
+        if chips:
+            chips_path.write_text(json.dumps(chips, ensure_ascii=False), encoding="utf-8")
+        else:
+            chips_path.unlink(missing_ok=True)
+    return {"changed": changed, "speakers": roster}
+
+
 def cmd_transcribe(rec_dir: str, model_dir: str, language: str, engine: str = "faster-whisper",
                    diarize_cache: str | None = None, voiceprints_path: str | None = None,
                    match_threshold: float = MATCH_THRESHOLD, owner: str | None = None):
@@ -932,9 +1038,18 @@ def main():
     t.add_argument("--match-threshold", type=float, default=MATCH_THRESHOLD)
     t.add_argument("--owner", default=None)
 
+    r = sub.add_parser("reidentify")
+    r.add_argument("--dir", required=True)
+    r.add_argument("--voiceprints", default=None)
+    r.add_argument("--match-threshold", type=float, default=MATCH_THRESHOLD)
+    r.add_argument("--owner", default=None)
+
     args = ap.parse_args()
     try:
-        if args.cmd == "download":
+        if args.cmd == "reidentify":
+            emit(type="reidentified", **reidentify(
+                args.dir, args.voiceprints, args.match_threshold, args.owner))
+        elif args.cmd == "download":
             cmd_download(args.repo, args.dest)
         else:
             cmd_transcribe(args.dir, args.model_dir, args.language, args.engine,

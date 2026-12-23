@@ -399,6 +399,11 @@ export default function App() {
     }
   }, []);
 
+  const metaChanged = useCallback((meta: RecordingMeta) => {
+    setOpenRec((cur) => (cur && cur.id === meta.id ? { ...cur, ...meta } : cur));
+    setLibEpoch((n) => n + 1);
+  }, []);
+
   const transcribeOpen = useCallback((id: string, lang?: string) => {
     setTxProgress((prev) => ({
       ...prev,
@@ -477,6 +482,7 @@ export default function App() {
                 onGenerate={() => runAiJob(openRec.id, "summary")}
                 onLint={() => runAiJob(openRec.id, "lint")}
                 onRename={(t2) => renameOpen(openRec.id, t2)}
+                onMetaChanged={metaChanged}
                 onTranscribe={() => transcribeOpen(openRec.id)}
               />
             )}

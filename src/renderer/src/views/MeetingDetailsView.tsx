@@ -34,6 +34,8 @@ interface Props {
   onGenerate: () => void;
   onLint: () => void;
   onRename: (title: string) => void;
+  /** the sidecar rewrote meta.json (speaker names), so the open record and library refresh */
+  onMetaChanged: (meta: RecordingMeta) => void;
   onTranscribe: () => void;
 }
 
@@ -46,6 +48,7 @@ export default function MeetingDetailsView({
   onGenerate,
   onLint,
   onRename,
+  onMetaChanged,
   onTranscribe,
 }: Props) {
   const [segs, setSegs] = useState<TranscriptSegment[] | null>(null);
@@ -150,6 +153,19 @@ export default function MeetingDetailsView({
       if (updated) setSpeakers(updated);
     }
     api.getTranscriptSegments(rec.id).then(setSegs);
+  };
+  const [reid, setReid] = useState<string | null>(null);
+  const reidentify = async () => {
+    setReid("Re-identifying…");
+    const res = await api.reidentifySpeakers(rec.id);
+    if (res.error) {
+      setReid(`Failed: ${res.error}`);
+      return;
+    }
+    if (res.meta) onMetaChanged(res.meta);
+    api.getTranscriptSegments(rec.id).then(setSegs);
+    api.getSpeakers(rec.id).then(setSpeakers);
+    setReid(res.changed ? "Speaker names updated" : "No change");
   };
   const seek = (sec: number) => playerRef.current?.seek(sec);
 
@@ -274,7 +290,21 @@ export default function MeetingDetailsView({
       )}
 
       <div className="card">
-        <div className="panel-title">Speaker Timeline</div>
+        <div className="panel-title-row">
+          <div className="panel-title">Speaker Timeline</div>
+          {segs !== null && lanes.length > 0 && (
+            <div className="row">
+              {reid && <span className="hint">{reid}</span>}
+              <button
+                title="Re-run speaker naming with your current voiceprints and name; text edits stay"
+                disabled={reid === "Re-identifying…"}
+                onClick={reidentify}
+              >
+                Re-identify speakers
+              </button>
+            </div>
+          )}
+        </div>
         {segs === null ? (
           <p className="hint">Loading…</p>
         ) : lanes.length === 0 ? (
