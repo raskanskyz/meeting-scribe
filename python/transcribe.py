@@ -405,7 +405,7 @@ class DiarizeJob:
         return self._result
 
 
-def roster_allowed(invitees, voiceprints):
+def roster_allowed(invitees, voiceprints, owner=None):
     """Voiceprint names linked to the calendar roster.
 
     Invitees are full names or emails ("Alice Smith", "alice@example.com",
@@ -417,7 +417,9 @@ def roster_allowed(invitees, voiceprints):
     The 3-char floor keeps initials/noise from linking. A voiceprint that links
     to nobody on the roster is excluded from matching. Bias is deliberately
     toward inclusion - the acoustic threshold still decides the actual name, so
-    a slightly permissive roster only widens candidates, never mislabels."""
+    a slightly permissive roster only widens candidates, never mislabels.
+    The owner (whose machine recorded this) is always allowed: invitee lists
+    built from calendar links can leave the organiser's own entry out."""
     tokens = set()
     for inv in invitees:
         local = str(inv).casefold().split("@", 1)[0]
@@ -432,7 +434,10 @@ def roster_allowed(invitees, voiceprints):
                 return True
         return False
 
-    return {n for n in voiceprints if links(n)}
+    allowed = {n for n in voiceprints if links(n)}
+    if owner:
+        allowed |= {n for n in voiceprints if n.casefold() == owner.casefold()}
+    return allowed
 
 
 def name_clusters(ordered, emb_by_label, voiceprints, threshold=MATCH_THRESHOLD, allowed=None):
@@ -567,7 +572,7 @@ def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed
 
 
 def mic_speakers(path, segs, sys_segs, sys_emb, cache_dir, voiceprints, threshold,
-                 allowed, n0):
+                 allowed, n0, owner=None):
     """Diarize the mic track: drop the call echoing into it, split who's left.
 
     Text-based bleed suppression misses echo the mic transcribed differently
@@ -577,12 +582,12 @@ def mic_speakers(path, segs, sys_segs, sys_emb, cache_dir, voiceprints, threshol
     system speaker's voice matches the mic segment's voice - the pairing, not
     either signal alone, since distinct people's centroids can sit at 0.85+.
 
-    Of the surviving voices, the one with the most speech stays "Me" (the user
-    sits closest to their own mic); anyone else in the room gets a voiceprint
-    name or a placeholder. One voice -> no names, so a solo mic keeps plain Me.
-    Returns (kept segs, cluster -> name, chips); tags kept segs' "cluster".
-    ponytail: loudest-voice-is-Me heuristic; a "this voiceprint is me" setting
-    would be exact if a louder colleague ever out-talks the user."""
+    Every surviving voice is named by voiceprint like any other speaker. The
+    owner's own voice takes the owner's name by match; when no mic voice
+    matches the owner, the unnamed voice with the most speech takes it (the
+    owner sits closest to their own mic). A voice that matches someone else's
+    voiceprint keeps that name, even if it out-talks the owner.
+    Returns (kept segs, cluster -> name, chips); tags kept segs' "cluster"."""
     turns, labels, embeddings = diarize_file(path, cache_dir)
     assign_clusters(segs, turns)
     mic_emb = dict(zip(labels, embeddings))
@@ -615,20 +620,19 @@ def mic_speakers(path, segs, sys_segs, sys_emb, cache_dir, voiceprints, threshol
     talk = {}
     for seg in kept:
         if seg["cluster"] in names:
-            who = names[seg["cluster"]]
-            talk[who] = talk.get(who, 0.0) + seg["end"] - seg["start"]
-    if len(talk) < 2:
-        for seg in kept:
-            seg["cluster"] = None
-        return kept, {}, []
-
-    me = max(talk, key=talk.get)
-    emit(type="log", message=f"mic: {len(talk)} in-room voices, {me!r} kept as Me")
-    chips = [c for c in chips if c["name"] in talk]
-    for chip in chips:
-        if chip["name"] == me:
-            chip["name"], chip["matched"] = "Me", True
-    return kept, {lbl: "Me" if name == me else name for lbl, name in names.items()}, chips
+            talk[seg["cluster"]] = talk.get(seg["cluster"], 0.0) + seg["end"] - seg["start"]
+    if owner and talk and not any(names[c].casefold() == owner.casefold() for c in talk):
+        unnamed = [c for c in talk if PLACEHOLDER.match(names[c])]
+        if unnamed:
+            top = max(unnamed, key=talk.get)
+            emit(type="log", message=f"mic: no voice matched {owner!r}; {top} (most speech) takes the name")
+            old = names[top]
+            names[top] = owner
+            for chip in chips:
+                if chip["name"] == old:
+                    chip["name"], chip["matched"] = owner, True
+    chips = [c for c in chips if c["name"] in {names[k] for k in talk}]
+    return kept, names, chips
 
 
 def assign_clusters(segs, turns):
@@ -689,9 +693,16 @@ def transcribe_tracks_mlx(model_dir: str, language: str, tracks):
     return by_track
 
 
-def open_tracks(rec_dir: str):
+# Fallback labels for segments no diarized cluster covers. Placeholder numbers
+# outside the diarizer's 1..k range: finalize renumbers surfaced placeholders by
+# appearance, so these can never merge with a real cluster's "Speaker N".
+SYSTEM_FALLBACK = "Speaker 900"
+MIC_FALLBACK = "Speaker 901"
+
+
+def open_tracks(rec_dir: str, owner=None):
     tracks = {}
-    for track, speaker in (("mic", "Me"), ("system", "Them")):
+    for track, speaker in (("mic", owner or MIC_FALLBACK), ("system", SYSTEM_FALLBACK)):
         p = Path(rec_dir) / f"{track}.webm"
         if p.exists() and p.stat().st_size > 0:
             tracks[track] = (p, speaker)
@@ -699,7 +710,7 @@ def open_tracks(rec_dir: str):
 
 
 def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
-             match_threshold, diar_job=None, asr=None):
+             match_threshold, diar_job=None, asr=None, owner=None):
     """Diarize, suppress bleed, name speakers and write the transcript files.
 
     asr: {"engine": ..., "model": ...} recorded in meta.json so a stored
@@ -714,7 +725,7 @@ def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
 
     # A track that never carried speech-level audio can only have decoded its
     # noise floor into hallucinated filler ("Thank you." on loop). Left in,
-    # those segments keep the track's fixed Me/Them label - the diarizer never
+    # those segments keep the track's fallback label - the diarizer never
     # sees them - and surface as a phantom attendee in the timeline. Dropped
     # before bleed suppression so hallucinated text can't eat real mic speech.
     for track in by_track:
@@ -755,7 +766,7 @@ def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
             # could be in this meeting - never match a voiceprint outside it
             allowed, invitees = None, meta.get("invitees") or []
             if invitees and voiceprints:
-                allowed = roster_allowed(invitees, voiceprints)
+                allowed = roster_allowed(invitees, voiceprints, owner)
                 emit(type="log", message=(
                     f"roster: matching restricted to {sorted(allowed) or 'nobody'}"
                     f" ({len(invitees)} calendar invitees)"
@@ -772,7 +783,7 @@ def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
                     by_track["mic"], mic_names, mic_chips = mic_speakers(
                         tracks["mic"][0], by_track["mic"], by_track["system"],
                         dict(zip(labels, embeddings)), diarize_cache, voiceprints,
-                        match_threshold, allowed, len(speakers_out))
+                        match_threshold, allowed, len(speakers_out), owner)
                     cluster_names.update(mic_names)
                     speakers_out += mic_chips
                 except Exception as e:
@@ -855,13 +866,13 @@ def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
 
 def cmd_transcribe(rec_dir: str, model_dir: str, language: str, engine: str = "faster-whisper",
                    diarize_cache: str | None = None, voiceprints_path: str | None = None,
-                   match_threshold: float = MATCH_THRESHOLD):
+                   match_threshold: float = MATCH_THRESHOLD, owner: str | None = None):
     marker = "weights.safetensors" if engine == "mlx" else "model.bin"
     if not (Path(model_dir) / marker).exists():
         emit(type="error", message=f"model not downloaded: {model_dir}")
         sys.exit(2)
 
-    tracks = open_tracks(rec_dir)
+    tracks = open_tracks(rec_dir, owner)
     if not tracks:
         emit(type="error", message="no audio tracks found")
         sys.exit(2)
@@ -894,7 +905,7 @@ def cmd_transcribe(rec_dir: str, model_dir: str, language: str, engine: str = "f
         }
 
     finalize(rec_dir, by_track, tracks, diarize_cache, voiceprints_path, match_threshold,
-             diar_job, asr=asr_info(engine, model_dir))
+             diar_job, asr=asr_info(engine, model_dir), owner=owner)
 
 
 def asr_info(engine: str, model_dir: str) -> dict:
@@ -919,6 +930,7 @@ def main():
     t.add_argument("--diarize-cache", default=None)
     t.add_argument("--voiceprints", default=None)
     t.add_argument("--match-threshold", type=float, default=MATCH_THRESHOLD)
+    t.add_argument("--owner", default=None)
 
     args = ap.parse_args()
     try:
@@ -926,7 +938,8 @@ def main():
             cmd_download(args.repo, args.dest)
         else:
             cmd_transcribe(args.dir, args.model_dir, args.language, args.engine,
-                           args.diarize_cache, args.voiceprints, args.match_threshold)
+                           args.diarize_cache, args.voiceprints, args.match_threshold,
+                           args.owner or None)
     except Exception as e:  # surface any failure as a JSON event
         emit(type="error", message=f"{type(e).__name__}: {e}")
         sys.exit(1)

@@ -39,7 +39,7 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
 
 ## Features
 
-- **Two-track audio** - your mic ("Me") and the meeting's system audio ("Them",
+- **Two-track audio** - your mic and the call's system audio (each speaker is named by voice,
   via a direct system-audio tap; BlackHole only as a legacy fallback) are recorded
   as separate `.webm` files, so who-said-what never mixes.
 - **Screen recording** - on by default; capture the full screen or a specific
