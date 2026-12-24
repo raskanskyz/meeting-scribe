@@ -53,7 +53,8 @@ REQUIREMENTS
 - macOS 14.2 or newer: meeting audio is captured with a direct system-audio
   tap, no driver needed. On older macOS you must additionally install the
   BlackHole audio driver (brew install --cask blackhole-2ch) and pick
-  "BlackHole virtual device" under Settings → Meeting audio capture.
+  "BlackHole virtual device" under Settings → Recording → Meeting audio
+  capture.
 - uv (the Python runner) - transcription runs through it:
 
       brew install uv

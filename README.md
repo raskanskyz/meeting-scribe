@@ -6,13 +6,13 @@ Local meeting recorder + transcriber for macOS. Records two tracks - your mic, a
 
 The screenshots below use made-up demo data.
 
-![Record view: start and stop a two-track recording](docs/screenshots/record.png)
+![A finished meeting: the meeting list with upcoming meetings beside the summary, with the player fixed at the bottom](docs/screenshots/meeting.png)
 
-![Library: list of recorded and transcribed meetings](docs/screenshots/library.png)
+![The same meeting further down: speaker timeline and transcript, in the dark appearance](docs/screenshots/meeting-dark.png)
 
-![Meeting details: speaker timeline and AI summary](docs/screenshots/meeting.png)
+![Recording: the timer with the microphone, call audio and screen tracks](docs/screenshots/record.png)
 
-![Settings: audio capture, folders and speaker identification](docs/screenshots/settings.png)
+![Settings: the Recording group of the grouped settings](docs/screenshots/settings.png)
 
 ![First-run setup wizard](docs/screenshots/setup-wizard.png)
 
@@ -35,7 +35,7 @@ That's the whole install. The script installs the system dependencies, builds th
 
 On macOS 14.2+ (the default path) the app taps system audio directly - no audio driver, no password, no output switching, and the volume keys keep working while recording. macOS asks once to allow system-audio recording.
 
-**Legacy BlackHole route (macOS older than 14.2 only):** setup.sh additionally installs [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole), asks for your password once (audio driver, restarts coreaudiod), and the app creates the "Meeting Scribe" Multi-Output Device (speakers + BlackHole) itself. It can also be forced on newer macOS under Settings → Meeting audio capture. Speaker identification still needs macOS 14+.
+**Legacy BlackHole route (macOS older than 14.2 only):** setup.sh additionally installs [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole), asks for your password once (audio driver, restarts coreaudiod), and the app creates the "Meeting Scribe" Multi-Output Device (speakers + BlackHole) itself. It can also be forced on newer macOS under Settings → Recording → Meeting audio capture. Speaker identification still needs macOS 14+.
 
 ## Features
 
@@ -69,9 +69,16 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   use up to 10 screenshots of the screen recording, taken when the picture
   changed, plus the text read from them on-device with Apple Vision. Turn it on
   in Settings → Privacy or in the setup wizard. See [Privacy](#privacy).
-- **Calendar aware** - a Swift EventKit sidecar lists upcoming meetings,
-  prefills the title and invitees, and notifies you two minutes before a
-  meeting starts.
+- **Calendar aware** - a Swift EventKit sidecar lists upcoming meetings above
+  the meeting list, each with a Record button that starts a recording with the
+  title and invitees filled in, and notifies you two minutes before a meeting
+  starts.
+- **One page per meeting** - summary, speaker timeline and transcript on one
+  page, with the player (1×, 1.5× or 2×) always in view. After a recording
+  stops, the page shows four steps as they run: Transcribe, Name speakers,
+  Polish, Summarize.
+- **Light and dark** - follows macOS by default; pick one under Settings →
+  Appearance.
 - **Menu-bar app** - start/stop from the tray or ⌘R; the window can be closed
   while recording continues. (BlackHole route only: the output device
   auto-switches during recording and is restored afterwards.)
@@ -106,7 +113,7 @@ npm run package:share  # zip with DMG + INSTALL.txt for sharing with peers (unsi
 `npm test` does not run the tests under `tests/`. Run those separately:
 
 ```bash
-node tests/download.test.ts          # likewise media.test.ts, summaryClipboard.test.ts, timelineView.test.ts
+node tests/download.test.ts          # likewise days.test.ts, media.test.ts, steps.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
 uv run --with numpy python tests/test_mic_speakers.py   # likewise test_mlx_vad.py
 ```
 
@@ -142,11 +149,11 @@ Each recording is a folder in the recordings directory (Settings → Storage):
 
 ## Troubleshooting
 
-- **Meeting track is silent** - check your Mac isn't muted (the tap records post-volume audio) and that Meeting Scribe is allowed under Privacy & Security → Screen & System Audio Recording. BlackHole route only: sound output must be the "Meeting Scribe" multi-output device (the app switches automatically); if it is stale after changing speakers, use Settings → _Rebuild audio device for current speakers_.
-- **Diarization fails with 401** - your Hugging Face token is invalid **or** you haven't accepted the model terms at [hf.co/pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1). Validate the token in the setup wizard (Settings → _Run setup wizard again_) to see which one it is.
-- **Player shows 00:00/00:00 after recording** - the transcription model isn't downloaded yet; grab it from the Models tab. No audio is lost.
+- **Meeting track is silent** - check your Mac isn't muted (the tap records post-volume audio) and that Meeting Scribe is allowed under Privacy & Security → Screen & System Audio Recording. BlackHole route only: sound output must be the "Meeting Scribe" multi-output device (the app switches automatically); if it is stale after changing speakers, use Settings → Recording → _Rebuild audio device for current speakers_.
+- **Diarization fails with 401** - your Hugging Face token is invalid **or** you haven't accepted the model terms at [hf.co/pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1). Validate the token in the setup wizard (Settings → _Run setup again_) to see which one it is.
+- **Player shows 00:00/00:00 after recording** - the transcription model isn't downloaded yet; grab it under Settings → Transcription models. No audio is lost.
 - **BlackHole missing after install (BlackHole route only)** - the audio system caches devices; `sudo killall coreaudiod` (setup.sh and the in-app installer do this for you).
-- **"CLI not found" for Claude Code or Codex** - Settings → AI polish and summaries lists what was found. The app probes PATH, common install dirs and a login shell; after installing, hit _Check again_ (it also re-checks when the window regains focus), or set the binary path by hand.
+- **"CLI not found" for Claude Code or Codex** - Settings → Polish and summaries lists what was found. The app probes PATH, common install dirs and a login shell; after installing, hit _Check again_ (it also re-checks when the window regains focus), or set the binary path by hand.
 - **Installed but polish or summary fails** - installed does not mean signed in. Use _Test_ in Settings to send a tiny prompt and see the tool's own error, then run `claude` or `codex login` in a terminal. A wrong model name shows up the same way; leave the model empty for Codex to use its default.
 - **Screenshots with Codex** - screen context sends screenshots to Codex as attached images (`codex exec --image`), the same opt-in as for Claude Code.
 
