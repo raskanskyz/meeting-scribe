@@ -1,12 +1,8 @@
+// One custom property per speaker slot, defined for light and dark in
+// styles.css, so a speaker keeps a readable color in both appearances.
 export const SPEAKER_COLORS = [
-  "#38bdf8",
-  "#a78bfa",
-  "#f472b6",
-  "#60a5fa",
-  "#2dd4bf",
-  "#c084fc",
+  "var(--s0)",
+  "var(--s1)",
+  "var(--s2)",
+  "var(--s3)",
 ];
-
-// the two channel identities - must match --mic / --call in styles.css
-// (canvas + inline SVG can't read CSS custom properties cheaply)
-export const CHANNEL_COLORS = { mic: "#f5a524", call: "#38bdf8" } as const;

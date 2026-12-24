@@ -1,25 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  AppWindow,
-  CalendarClock,
-  Check,
-  Circle,
-  Monitor,
-  Pause,
-  Play,
-  Square,
-  Trash2,
-  Volume2,
-  X,
-} from "lucide-react";
+import { AppWindow, Check, Monitor, X } from "lucide-react";
 import { api } from "../api";
-import Waveform from "../components/Waveform";
-import { CHANNEL_COLORS } from "../speakerColors";
+import LevelMeter from "../components/LevelMeter";
+import Toggle from "../components/Toggle";
 import { fmtClock, langName } from "../fmt";
 import type { useRecorder } from "../hooks/useRecorder";
 import type {
   AudioSetupStatus,
-  CalendarEvent,
   ScreenSource,
   Settings,
 } from "../../../shared/types";
@@ -39,6 +26,8 @@ interface Props {
   setRecordScreen: (v: boolean) => void;
   screenSources: ScreenSource[];
   setScreenSourceId: (id: string) => void;
+  /** the source the in-flight recording was started with; null = none */
+  liveScreenId: string | null;
   screenPermission: string;
   setMicId: (id: string) => void;
   setSystemId: (id: string) => void;
@@ -51,19 +40,18 @@ interface Props {
   onStop: () => Promise<void>;
   onDiscard: () => Promise<void>;
   onRefreshDevices: () => void;
-  /** fill session name + attendee roster from a calendar meeting */
-  onPrefill: (title: string, invitees: string[]) => void;
-  /** a start requested from toast/tray/⌘R - run the normal flow incl. picker */
+  /** a start requested from the list, a toast, the tray or ⌘R - run the
+   *  normal flow incl. picker */
   autoStart: boolean;
   onAutoStarted: () => void;
 }
 
-const TALLY: Record<string, string> = {
-  idle: "standby",
-  recording: "rec",
-  paused: "paused",
-  saving: "saving",
-};
+const EYEBROW = {
+  idle: "New recording",
+  recording: "Recording",
+  paused: "Paused",
+  saving: "Saving",
+} as const;
 
 export default function RecordView({
   settings,
@@ -79,6 +67,7 @@ export default function RecordView({
   setRecordScreen,
   screenSources,
   setScreenSourceId,
+  liveScreenId,
   screenPermission,
   setMicId,
   setSystemId,
@@ -90,7 +79,6 @@ export default function RecordView({
   onStop,
   onDiscard,
   onRefreshDevices,
-  onPrefill,
   autoStart,
   onAutoStarted,
 }: Props) {
@@ -111,6 +99,16 @@ export default function RecordView({
   const hasBlackhole = devices.some((d) => /blackhole/i.test(d.label));
   const recording = status === "recording" || status === "paused";
   const loopback = audio?.mode === "loopback";
+  // every screen warning means the video stopped or never started
+  const screenLive = !!liveScreenId && !screenWarning;
+  // the name as the picker listed it: App's list is read once at launch and
+  // does not hold a window opened since
+  const [picked, setPicked] = useState<ScreenSource | null>(null);
+  const liveScreenName = (
+    picked?.id === liveScreenId
+      ? picked
+      : screenSources.find((x) => x.id === liveScreenId)
+  )?.name;
   // the tap records what's actually played, so a muted output captures silence
   const outputSilent =
     loopback && (audio?.outputMuted === true || audio?.outputVolume === 0);
@@ -123,43 +121,9 @@ export default function RecordView({
     setSystemSilent(Date.now() - lastLoudRef.current > 8000);
   }, []);
 
-  // the next video meeting within the hour, one glance from the record button
-  const [nextMeeting, setNextMeeting] = useState<CalendarEvent | null>(null);
-  useEffect(() => {
-    let alive = true;
-    const load = async () => {
-      try {
-        const res = await api.upcomingMeetings(1);
-        if (alive)
-          setNextMeeting(res.status === "ok" ? (res.events[0] ?? null) : null);
-      } catch {
-        /* the chip is optional */
-      }
-    };
-    load();
-    const iv = setInterval(load, 60_000);
-    return () => {
-      alive = false;
-      clearInterval(iv);
-    };
-  }, []);
-
-  const meetingInvitees = (e: CalendarEvent) =>
-    e.attendees
-      .filter((a) => a.status.toLowerCase() !== "declined")
-      .map((a) => a.name.trim())
-      .filter(Boolean);
-
-  const startsLabel = (e: CalendarEvent) => {
-    const mins = Math.round(
-      (new Date(e.start).getTime() - Date.now()) / 60_000,
-    );
-    return mins <= 0 ? "in progress" : `starts in ${mins} min`;
-  };
-
   // BlackHole route only: the multi-output aggregate mutes the hardware
   // volume keys while recording (macOS refuses master volume on aggregates),
-  // so the deck exposes the real speakers' volume. The system tap never
+  // so the page exposes the real speakers' volume. The system tap never
   // touches the output device - keys keep working, no slider needed.
   const [volume, setVolume] = useState<number | null>(null);
   const volTimer = useRef<number | undefined>(undefined);
@@ -237,14 +201,20 @@ export default function RecordView({
   };
 
   const pickSource = (id: string | null) => {
+    setPicked(picker?.find((s) => s.id === id) ?? null);
     setPicker(null);
-    if (id) setScreenSourceId(id); // remembered as the default for tray starts
+    if (id) setScreenSourceId(id); // remembered as the default for link starts
     onStart(id);
   };
 
-  const deviceSelect = (value: string, onSelect: (v: string) => void) => (
+  const deviceSelect = (
+    value: string,
+    onSelect: (v: string) => void,
+    label: string,
+  ) => (
     <select
       value={value}
+      aria-label={label}
       onChange={(e) => onSelect(e.target.value)}
       disabled={recording}
     >
@@ -257,331 +227,285 @@ export default function RecordView({
   );
 
   return (
-    <div>
-      <header className="view-head">
-        <span className="eyebrow">Console</span>
-        <h2>Record</h2>
-      </header>
+    <div className="doc">
+      <div className="col recpage" data-state={status}>
+        <p className="eyebrow">{EYEBROW[status]}</p>
+        <input
+          className="title-input"
+          placeholder="Untitled meeting"
+          aria-label="Meeting title"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
 
-      {error && <div className="warn-banner">{error}</div>}
+        <div className="rec-head">
+          <span className="rec-clock">{fmtClock(elapsed)}</span>
+          <div className="rec-actions">
+            {status === "idle" && (
+              <button
+                className="primary"
+                onClick={handleStart}
+                disabled={!micId}
+                title="Start recording (⌘R)"
+              >
+                <span className="rec-dot" aria-hidden="true" /> Start recording
+              </button>
+            )}
+            {status === "recording" && <button onClick={pause}>Pause</button>}
+            {status === "paused" && <button onClick={resume}>Resume</button>}
+            {recording && (
+              <button
+                className="primary"
+                onClick={onStop}
+                title="Stop and save (⌘R)"
+              >
+                Stop and save
+              </button>
+            )}
+            {recording && (
+              <button
+                className="danger"
+                onClick={onDiscard}
+                title="Stop without saving - deletes this recording"
+              >
+                Discard
+              </button>
+            )}
+            {status === "saving" && <span className="hint">Saving…</span>}
+          </div>
+        </div>
+        <p className="rec-sub">
+          {status === "recording"
+            ? "Recording - ⌘R stops and saves"
+            : status === "paused"
+              ? "Paused - resume, or stop and save"
+              : "⌘R starts and stops"}
+        </p>
 
-      {/* one-time setup checklist, shown only while something is missing;
-          the system tap needs no BlackHole at all */}
-      {!recording && ((!loopback && !hasBlackhole) || screenBlocked) && (
-        <div className="card setup-card">
-          <div className="panel-title">Setup</div>
-          {!loopback && (
+        {error && <div className="warn-banner">{error}</div>}
+
+        {/* one-time setup checklist, shown only while something is missing;
+            the system tap needs no BlackHole at all */}
+        {!recording && ((!loopback && !hasBlackhole) || screenBlocked) && (
+          <div className="setup">
+            <p className="sec-h">Setup</p>
+            {!loopback && (
+              <div className="setup-row">
+                {hasBlackhole ? (
+                  <Check size={15} className="setup-ok" aria-hidden="true" />
+                ) : (
+                  <X size={15} className="setup-missing" aria-hidden="true" />
+                )}
+                <div>
+                  <div className="setup-name">BlackHole audio driver</div>
+                  {!hasBlackhole && (
+                    <div className="hint">
+                      Needed to capture meeting audio (mic-only until then).
+                      macOS asks for your password once - audio drivers can't
+                      install silently.
+                      <div className="setup-act">
+                        <button
+                          className="primary"
+                          disabled={bhBusy}
+                          onClick={installBlackhole}
+                        >
+                          {bhBusy
+                            ? "Installing… (enter your password when asked)"
+                            : "Install BlackHole"}
+                        </button>
+                      </div>
+                      {bhError && <div className="warn-banner">{bhError}</div>}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
             <div className="setup-row">
-              {hasBlackhole ? (
-                <Check size={15} className="setup-ok" aria-hidden="true" />
-              ) : (
+              {screenBlocked ? (
                 <X size={15} className="setup-missing" aria-hidden="true" />
+              ) : (
+                <Check size={15} className="setup-ok" aria-hidden="true" />
               )}
               <div>
-                <div className="setup-name">BlackHole audio driver</div>
-                {!hasBlackhole && (
+                <div className="setup-name">Screen Recording permission</div>
+                {screenBlocked && (
                   <div className="hint">
-                    Needed to capture meeting audio (mic-only until then). macOS
-                    asks for your password once - audio drivers can't install
-                    silently.
-                    <div style={{ marginTop: 8 }}>
-                      <button
-                        className="primary"
-                        disabled={bhBusy}
-                        onClick={installBlackhole}
-                      >
-                        {bhBusy
-                          ? "Installing… (enter your password when asked)"
-                          : "Install BlackHole"}
-                      </button>
-                    </div>
-                    {bhError && (
-                      <div
-                        className="warn-banner"
-                        style={{ marginTop: 8, marginBottom: 0 }}
-                      >
-                        {bhError}
-                      </div>
-                    )}
+                    Enable Meeting Scribe (in dev: Electron) under Screen
+                    Recording, then relaunch.{" "}
+                    <button
+                      className="link"
+                      onClick={() => api.openScreenPrivacy()}
+                    >
+                      Open System Settings
+                    </button>
                   </div>
                 )}
               </div>
             </div>
-          )}
-          <div className="setup-row">
-            {screenBlocked ? (
-              <X size={15} className="setup-missing" aria-hidden="true" />
-            ) : (
-              <Check size={15} className="setup-ok" aria-hidden="true" />
-            )}
-            <div>
-              <div className="setup-name">Screen Recording permission</div>
-              {screenBlocked && (
-                <div className="hint">
-                  Enable Meeting Scribe (in dev: Electron) under Screen
-                  Recording, then relaunch.{" "}
-                  <button
-                    className="ghost"
-                    onClick={() => api.openScreenPrivacy()}
-                  >
-                    Open System Settings
-                  </button>
-                </div>
-              )}
-            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {systemError && (
-        <div className="warn-banner">
-          Meeting audio isn't being captured - {systemError} Your microphone{" "}
-          {recording ? "is still recording" : "was still recorded"}.
-          {loopback && (
-            <div style={{ marginTop: 8 }}>
-              <button className="ghost" onClick={() => api.openScreenPrivacy()}>
-                Open privacy settings
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+        {systemError && (
+          <div className="warn-banner">
+            Meeting audio isn't being captured - {systemError} Your microphone{" "}
+            {recording ? "is still recording" : "was still recorded"}.
+            {loopback && (
+              <div className="setup-act">
+                <button onClick={() => api.openScreenPrivacy()}>
+                  Open privacy settings
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
-      {outputSilent && !recording && (
-        <div className="warn-banner">
-          Your Mac's output is muted - meeting audio is captured from what's
-          actually played, so the meeting track would be silent. Unmute (or
-          raise the volume) before recording.
-        </div>
-      )}
+        {outputSilent && !recording && (
+          <div className="warn-banner">
+            Your Mac's output is muted - meeting audio is captured from what's
+            actually played, so the meeting track would be silent. Unmute (or
+            raise the volume) before recording.
+          </div>
+        )}
 
-      {recording && captureSystem && systemSilent && !callSilent && (
-        <div className="warn-banner">
-          {loopback
-            ? "Meeting audio is silent - check your Mac isn't muted and that the meeting is playing through this Mac's output."
-            : "Meeting audio is silent - check that your Mac's sound output is the Multi-Output Device that includes BlackHole."}
-        </div>
-      )}
+        {recording && captureSystem && systemSilent && !callSilent && (
+          <div className="warn-banner">
+            {loopback
+              ? "Meeting audio is silent - check your Mac isn't muted and that the meeting is playing through this Mac's output."
+              : "Meeting audio is silent - check that your Mac's sound output is the Multi-Output Device that includes BlackHole."}
+          </div>
+        )}
 
-      {recording && callSilent && (
-        <div className="warn-banner">
-          Call audio has been silent for over a minute while your mic is still
-          active. The meeting's audio source may have been lost - anything the
-          other side says now is not being recorded on the call track.
-        </div>
-      )}
+        {recording && callSilent && (
+          <div className="warn-banner">
+            Call audio has been silent for over a minute while your mic is still
+            active. The meeting's audio source may have been lost - anything the
+            other side says now is not being recorded on the call track.
+          </div>
+        )}
 
-      {recording && screenWarning && (
-        <div className="warn-banner">{screenWarning}</div>
-      )}
+        {recording && screenWarning && (
+          <div className="warn-banner">{screenWarning}</div>
+        )}
 
-      {!recording && nextMeeting && (
-        <div className="next-meeting">
-          <CalendarClock size={15} aria-hidden="true" />
-          <span>
-            <strong>{nextMeeting.title}</strong> · {startsLabel(nextMeeting)}
-          </span>
-          <span className="spacer" />
-          <button
-            className="ghost"
-            title="Fill the session name and attendees from this meeting"
-            onClick={() =>
-              onPrefill(nextMeeting.title, meetingInvitees(nextMeeting))
-            }
-          >
-            Prepare
-          </button>
-          {nextMeeting.videoLink && (
-            <button
-              className="ghost"
-              onClick={() => api.openExternal(nextMeeting.videoLink!)}
-            >
-              Join
-            </button>
-          )}
-        </div>
-      )}
+        <div className="tracks">
+          <div className="trk">
+            <span className="trk-k">Mic</span>
+            <span className="trk-v">
+              {deviceSelect(micId, setMicId, "Microphone")}
+            </span>
+            <LevelMeter analyser={analysers.mic ?? null} label="Mic level" />
+          </div>
 
-      <div className="deck" data-live={status === "recording"}>
-        <div className="deck-top">
-          <input
-            className="deck-name"
-            placeholder="Untitled session"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          <select
-            className="lang-select"
-            title="Language of this meeting - sets the transcription model"
-            value={settings.language}
-            disabled={recording}
-            onChange={async (e) =>
-              onChange(await api.setSettings({ language: e.target.value }))
-            }
-          >
-            {[...new Set([settings.language, "he", "en"])].map((l) => (
-              <option key={l} value={l}>
-                {langName(l)}
-              </option>
-            ))}
-          </select>
-        </div>
+          <div className={captureSystem ? "trk" : "trk off"}>
+            <span className="trk-k">Call audio</span>
+            <span className="trk-v">
+              <Toggle
+                on={captureSystem}
+                onChange={setCaptureSystem}
+                label="Capture call audio"
+                disabled={recording || (!loopback && !devices.length)}
+                title={
+                  loopback
+                    ? "Tapped straight from the system audio - no driver, volume keys keep working"
+                    : "System audio, tapped digitally via BlackHole"
+                }
+              />
+              {/* the system tap has no device to pick */}
+              {!captureSystem ? (
+                <span className="trk-t">Not captured</span>
+              ) : loopback ? (
+                <span className="trk-t">System audio (direct tap)</span>
+              ) : (
+                deviceSelect(systemId, setSystemId, "Call audio device")
+              )}
+            </span>
+            <LevelMeter
+              analyser={captureSystem ? (analysers.system ?? null) : null}
+              onLevel={recording ? onSystemLevel : undefined}
+              label="Call audio level"
+            />
+          </div>
 
-        <div className="transport">
           <div
             className={
-              status === "recording"
-                ? "tally live"
-                : status === "paused"
-                  ? "tally paused"
-                  : "tally"
+              (recording ? screenLive : recordScreen) ? "trk" : "trk off"
             }
           >
-            <span className="lamp" />
-            {TALLY[status]}
+            <span className="trk-k">Screen</span>
+            <span className="trk-v">
+              <Toggle
+                on={recording ? screenLive : recordScreen}
+                onChange={setRecordScreen}
+                label="Record the screen"
+                disabled={recording}
+              />
+              <span className="trk-t">
+                {recording
+                  ? screenLive
+                    ? `Recording ${liveScreenName ?? "the source you picked"}`
+                    : liveScreenId
+                      ? "Not recording - see the note above"
+                      : "Not recorded in this meeting"
+                  : recordScreen
+                    ? "You pick the screen or window when recording starts"
+                    : "Not recorded"}
+              </span>
+            </span>
           </div>
-          <div className={status === "recording" ? "timer live" : "timer"}>
-            {fmtClock(elapsed)}
-          </div>
-          <div className="transport-row">
-            {recording && volume !== null && (
-              <div
-                className="transport-vol"
-                title="Speaker volume - the keyboard volume keys can't control the recording audio device (macOS limitation)"
+
+          <div className="trk">
+            <span className="trk-k">Language</span>
+            <span className="trk-v">
+              <select
+                title="Language of this meeting - sets the transcription model"
+                aria-label="Meeting language"
+                value={settings.language}
+                disabled={recording}
+                onChange={async (e) =>
+                  onChange(await api.setSettings({ language: e.target.value }))
+                }
               >
-                <Volume2 size={14} aria-hidden="true" />
+                {[...new Set([settings.language, "he", "en"])].map((l) => (
+                  <option key={l} value={l}>
+                    {langName(l)}
+                  </option>
+                ))}
+              </select>
+            </span>
+          </div>
+
+          {recording && volume !== null && (
+            <div
+              className="trk"
+              title="Speaker volume - the keyboard volume keys can't control the recording audio device (macOS limitation)"
+            >
+              <span className="trk-k">Volume</span>
+              <span className="trk-v">
                 <input
                   type="range"
+                  aria-label="Speaker volume"
                   min={0}
                   max={1}
                   step={0.02}
                   value={volume}
                   onChange={(e) => changeVolume(Number(e.target.value))}
                 />
-              </div>
-            )}
-            {status === "recording" && (
-              <button className="rec-side" onClick={pause} title="Pause">
-                <Pause size={16} fill="currentColor" />
-              </button>
-            )}
-            {status === "paused" && (
-              <button className="rec-side" onClick={resume} title="Resume">
-                <Play size={16} fill="currentColor" />
-              </button>
-            )}
-            {status === "idle" && (
-              <button
-                className="rec-main"
-                onClick={handleStart}
-                disabled={!micId}
-                title="Start recording (⌘R)"
-              >
-                <Circle size={18} fill="currentColor" />
-              </button>
-            )}
-            {recording && (
-              <button
-                className="rec-main"
-                onClick={onStop}
-                title="Stop & save (⌘R)"
-              >
-                <Square size={17} fill="currentColor" />
-              </button>
-            )}
-            {status === "saving" && <span className="hint">Saving…</span>}
-            {recording && (
-              <button
-                className="danger transport-discard"
-                onClick={onDiscard}
-                title="Stop without saving - deletes this recording"
-              >
-                <Trash2 size={13} /> Discard
-              </button>
-            )}
-          </div>
-          <div className="transport-label">
-            {status === "recording"
-              ? "recording - ⌘R stops & saves"
-              : status === "paused"
-                ? "paused - resume or stop & save"
-                : "⌘R starts and stops"}
-          </div>
-        </div>
-
-        <div className="strips">
-          <section className="strip" data-ch="mic">
-            <div className="strip-head">
-              <span className="strip-title">
-                <span className="ch-dot" />
-                Mic
               </span>
             </div>
-            <Waveform
-              analyser={analysers.mic ?? null}
-              color={CHANNEL_COLORS.mic}
-            />
-            <div className="strip-foot">{deviceSelect(micId, setMicId)}</div>
-          </section>
-
-          <section
-            className={captureSystem ? "strip" : "strip off"}
-            data-ch="call"
-          >
-            <div className="strip-head">
-              <span className="strip-title">
-                <span className="ch-dot" />
-                Call audio
-              </span>
-              <label
-                title={
-                  loopback
-                    ? "Tapped straight from the system audio - no driver, volume keys keep working"
-                    : "System audio, tapped digitally via BlackHole"
-                }
-              >
-                <input
-                  type="checkbox"
-                  checked={captureSystem}
-                  disabled={recording || (!loopback && !devices.length)}
-                  onChange={(e) => setCaptureSystem(e.target.checked)}
-                />{" "}
-                Capture
-              </label>
-            </div>
-            <Waveform
-              analyser={captureSystem ? (analysers.system ?? null) : null}
-              color={CHANNEL_COLORS.call}
-              onLevel={recording ? onSystemLevel : undefined}
-            />
-            <div className="strip-foot">
-              {/* the system tap has no device to pick */}
-              {loopback ? (
-                <span className="strip-sub">System audio (direct tap)</span>
-              ) : (
-                deviceSelect(systemId, setSystemId)
-              )}
-            </div>
-          </section>
+          )}
         </div>
 
-        <div className="deck-foot">
-          <label title="You'll pick the screen or window when recording starts">
-            <input
-              type="checkbox"
-              checked={recordScreen}
-              disabled={recording}
-              onChange={(e) => setRecordScreen(e.target.checked)}
-            />
-            <Monitor size={13} aria-hidden="true" /> Record the screen
-          </label>
-          <p className="hint">
-            Tracks are stored separately - you're always the mic; meeting
-            speakers are split when identification is on.
-          </p>
-        </div>
+        <p className="note">
+          Nothing is transcribed while you record. After you stop, the recording
+          is transcribed, its speakers are named by voice, and the transcript is
+          polished and summarized.
+        </p>
+        <p className="hint">
+          The mic and the call are saved as separate tracks.
+          {settings.hideFromCapture &&
+            " This window is hidden from shared screens and screen recordings."}
+        </p>
       </div>
-
 
       {picker && (
         <div className="modal-overlay" onClick={() => setPicker(null)}>
@@ -591,11 +515,9 @@ export default function RecordView({
             aria-label="What should be recorded?"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="panel-title">What should be recorded?</div>
+            <h2 className="modal-title">What should be recorded?</h2>
             {picker.length === 0 ? (
-              <p className="hint" style={{ padding: "20px 0" }}>
-                Finding open windows…
-              </p>
+              <p className="hint modal-wait">Finding open windows…</p>
             ) : (
               <div className="src-grid">
                 {picker.map((s, i) => (
@@ -622,16 +544,11 @@ export default function RecordView({
                 ))}
               </div>
             )}
-            <div
-              className="row"
-              style={{ justifyContent: "flex-end", marginTop: 14 }}
-            >
-              <button className="ghost" onClick={() => pickSource(null)}>
+            <div className="modal-foot">
+              <button onClick={() => pickSource(null)}>
                 Record without screen
               </button>
-              <button className="ghost" onClick={() => setPicker(null)}>
-                Cancel
-              </button>
+              <button onClick={() => setPicker(null)}>Cancel</button>
             </div>
           </div>
         </div>

@@ -59,7 +59,7 @@ export async function setOutputVolume(volume: number): Promise<void> {
 
 /** Create the `name` multi-output device (real output + BlackHole) when
  *  BlackHole is installed and no such device exists yet. Best-effort:
- *  without BlackHole the Record view explains what to install. */
+ *  without BlackHole the recording page explains what to install. */
 export async function ensureMultiOutput(name: string): Promise<void> {
   try {
     await run(["setup", "--name", name]);

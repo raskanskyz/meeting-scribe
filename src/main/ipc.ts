@@ -1,4 +1,5 @@
 import { downloadError } from "../shared/downloadError";
+import { themeSource } from "../shared/appearance";
 import {
   app,
   clipboard,
@@ -6,6 +7,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  nativeTheme,
   shell,
   systemPreferences,
   type BrowserWindow,
@@ -79,6 +81,7 @@ const DEFAULT_SETTINGS: Settings = {
   onboardedAt: "",
   hideFromCapture: true,
   systemCapture: "auto",
+  appearance: "system",
 };
 
 const settingsPath = () => path.join(app.getPath("userData"), "settings.json");
@@ -314,7 +317,7 @@ export function registerIpc(win: BrowserWindow): void {
     win.webContents.send(channel, payload);
   };
 
-  // recording state on the dock + window title, visible from any tab or app.
+  // recording state on the dock + window title, visible from any page or app.
   // The dock and menu bar are outside the protected window, so while the app
   // is hidden from capture they stay neutral - a red REC there would show up
   // in a shared screen. The title is fine: it's drawn inside the window.
@@ -363,8 +366,8 @@ export function registerIpc(win: BrowserWindow): void {
     send("transcribe:progress", { recordingId: id, phase: "done" });
   }
 
-  // shared by the Models tab and the transcribe path's auto-download; always
-  // emits models:progress so the Models view stays in sync either way
+  // shared by the Settings model list and the transcribe path's auto-download; always
+  // emits models:progress so that list stays in sync either way
   async function downloadModelRepo(
     repo: string,
     onPct?: (pct: number) => void,
@@ -479,7 +482,7 @@ export function registerIpc(win: BrowserWindow): void {
           recordingId: id,
           phase: "error",
           message:
-            "model download failed - see the Models tab (a Hugging Face token may be required)",
+            "model download failed - see Settings → Transcription models (a Hugging Face token may be required)",
         });
         return dl || 1;
       }
@@ -530,6 +533,8 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle("settings:set", async (_e, patch: Partial<Settings>) => {
     const next = { ...loadSettings(), ...patch };
     await fsp.writeFile(settingsPath(), JSON.stringify(next, null, 2));
+    if ("appearance" in patch)
+      nativeTheme.themeSource = themeSource(next.appearance);
     if ("hideFromCapture" in patch) {
       if (!win.isDestroyed()) win.setContentProtection(!!next.hideFromCapture);
       showRecIndicators(!!next.hideFromCapture);
@@ -733,7 +738,7 @@ export function registerIpc(win: BrowserWindow): void {
         };
       } catch {
         // enumeration fails without Screen Recording permission - report that
-        // instead of throwing so the Record view can show the fix
+        // instead of throwing so the recording page can show the fix
         return {
           status: status === "granted" ? "denied" : status,
           sources: [],

@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   Menu,
+  nativeTheme,
   protocol,
   session,
   systemPreferences,
@@ -19,6 +20,7 @@ import {
   startCaptureStatusServer,
 } from "./captureStatus";
 import { DEEP_LINK_SCHEME, parseDeepLink } from "./deepLink";
+import { themeSource, WINDOW_BG } from "../shared/appearance";
 
 // keep userData at ~/Library/Application Support/meeting-scribe in both dev and
 // packaged builds (productName would otherwise fork settings/models)
@@ -119,6 +121,9 @@ function buildAppMenu(w: BrowserWindow): void {
   );
 }
 
+const windowBackground = () =>
+  nativeTheme.shouldUseDarkColors ? WINDOW_BG.dark : WINDOW_BG.light;
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1080,
@@ -128,7 +133,7 @@ function createWindow(): void {
     minHeight: 600,
     title: "Meeting Scribe",
     show: false,
-    backgroundColor: "#101014",
+    backgroundColor: windowBackground(),
     titleBarStyle: "hiddenInset",
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.js"),
@@ -225,6 +230,11 @@ app.whenReady().then(async () => {
   startCaptureStatusServer(
     path.join(app.getPath("userData"), CAPTURE_STATUS_SOCKET),
   );
+  // before the window exists, so it is created in the chosen appearance
+  nativeTheme.themeSource = themeSource(loadSettings().appearance);
+  nativeTheme.on("updated", () => {
+    if (win && !win.isDestroyed()) win.setBackgroundColor(windowBackground());
+  });
   createWindow();
 
   // reopen on a real dock-icon click only. hasVisibleWindows is true when a

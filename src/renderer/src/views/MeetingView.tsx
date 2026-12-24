@@ -1,0 +1,585 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Check, Pencil } from "lucide-react";
+import { api } from "../api";
+import { summaryClipboardSections } from "../summaryClipboard";
+import { SPEAKER_COLORS } from "../speakerColors";
+import { meetingWhen } from "../days";
+import { processingSteps, type StepPlan } from "../steps";
+import { textDir } from "../textDir";
+import MeetingPlayer, {
+  type PlayerHandle,
+  type RibbonSpan,
+} from "../components/MeetingPlayer";
+import SpeakerTimeline, { type Lane } from "../components/SpeakerTimeline";
+import Transcript from "../components/Transcript";
+import type { AiJobType, AiNotice } from "../aiJobs";
+import type {
+  ProviderStatus,
+  MeetingSummary,
+  RecordingMeta,
+  SpeakerInfo,
+  TranscribeProgress,
+  TranscriptSegment,
+} from "../../../shared/types";
+
+interface Props {
+  rec: RecordingMeta;
+  /** in-flight AI job for this recording (owned by App so it survives navigation) */
+  job?: AiJobType;
+  /** outcome of the last finished AI job for this recording */
+  notice?: AiNotice;
+  /** transcription progress for this recording (owned by App) */
+  progress?: TranscribeProgress;
+  plan: StepPlan;
+  onGenerate: () => void;
+  onLint: () => void;
+  onRename: (title: string) => void;
+  /** the sidecar rewrote meta.json (speaker names), so the list refreshes */
+  onMetaChanged: (meta: RecordingMeta) => void;
+  /** a rename rewrote meta.json's speaker names without returning them */
+  onSpeakersRenamed: () => void;
+  onTranscribe: () => void;
+}
+
+const TRACK_NAME = { mic: "Mic", system: "Call audio" } as const;
+
+/** what the running step is busy with, when the transcriber says */
+function stepDetail(p: TranscribeProgress): string {
+  if (p.phase === "downloading") return "Downloading the transcription model";
+  if (p.phase === "loading") return "Loading the transcription model";
+  if (p.phase === "transcribing" && (p.track === "mic" || p.track === "system"))
+    return `${TRACK_NAME[p.track]} track`;
+  return "";
+}
+
+export default function MeetingView({
+  rec,
+  job,
+  notice,
+  progress,
+  plan,
+  onGenerate,
+  onLint,
+  onRename,
+  onMetaChanged,
+  onSpeakersRenamed,
+  onTranscribe,
+}: Props) {
+  const [segs, setSegs] = useState<TranscriptSegment[] | null>(null);
+  const [speakers, setSpeakers] = useState<SpeakerInfo[]>([]);
+  const [summary, setSummary] = useState<MeetingSummary | null>(null);
+  const [ai, setAi] = useState<(ProviderStatus & { name: string }) | null>(null);
+  const [showTx, setShowTx] = useState(true);
+  const [editTitle, setEditTitle] = useState<string | null>(null);
+  const [curTime, setCurTime] = useState(0);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
+  const [follow, setFollow] = useState(true);
+  const playerRef = useRef<PlayerHandle | null>(null);
+  const screenVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const steps = processingSteps(progress, plan);
+
+  useEffect(() => {
+    let live = true;
+    api.recordingFolder(rec.id).then((f) => live && setFolder(f));
+    return () => {
+      live = false;
+    };
+  }, [rec.id]);
+
+  // refetch when an AI job or a transcription step finishes, so results appear
+  // even if another meeting was open while the job ran
+  useEffect(() => {
+    api.getTranscriptSegments(rec.id).then(setSegs);
+    api.getSpeakers(rec.id).then(setSpeakers);
+    api.getSummary(rec.id).then(setSummary);
+    api.providerStatus().then(setAi);
+  }, [rec.id, job, progress?.phase]);
+
+  const generating = job === "summary";
+  const linting = job === "lint";
+  const genError = (notice?.type === "summary" && notice.error) || "";
+  const lintMsg =
+    notice?.type === "lint"
+      ? (notice.error ??
+        (notice.changed
+          ? `Fixed ${notice.changed} segment${notice.changed === 1 ? "" : "s"}.`
+          : "No corrections needed."))
+      : "";
+
+  const { lanes, duration } = useMemo(() => {
+    const list = segs ?? [];
+    const duration = Math.max(rec.durationSec, ...list.map((s) => s.end), 1);
+    const byName = new Map<string, Lane>();
+    list.forEach((s, i) => {
+      const lane = byName.get(s.speaker) ?? {
+        name: s.speaker,
+        total: 0,
+        turns: 0,
+        segs: [],
+      };
+      lane.total += Math.max(0, s.end - s.start);
+      // a turn starts whenever this speaker takes over from someone else
+      if (list[i - 1]?.speaker !== s.speaker) lane.turns++;
+      lane.segs.push(s);
+      byName.set(s.speaker, lane);
+    });
+    return {
+      lanes: [...byName.values()].sort((a, b) => b.total - a.total),
+      duration,
+    };
+  }, [segs, rec.durationSec]);
+
+  const colorOf = (name: string) =>
+    SPEAKER_COLORS[
+      Math.max(
+        0,
+        lanes.findIndex((l) => l.name === name),
+      ) % SPEAKER_COLORS.length
+    ];
+
+  const ribbon = useMemo<RibbonSpan[]>(
+    () =>
+      (segs ?? []).map((s) => ({
+        start: s.start,
+        end: s.end,
+        color: colorOf(s.speaker),
+      })),
+    // colorOf reads lanes, which change only with segs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [segs, lanes],
+  );
+
+  const spoken = lanes.reduce((sum, l) => sum + l.total, 0);
+
+  const saveTitle = () => {
+    const value = editTitle?.trim();
+    setEditTitle(null);
+    if (value && value !== rec.title) onRename(value);
+  };
+
+  const renameSpeaker = async (clusters: string[], name: string) => {
+    for (const cluster of clusters) {
+      const updated = await api.renameSpeaker(rec.id, cluster, name);
+      if (updated) setSpeakers(updated);
+    }
+    api.getTranscriptSegments(rec.id).then(setSegs);
+    onSpeakersRenamed();
+  };
+  const [reid, setReid] = useState<string | null>(null);
+  const reidentify = async () => {
+    setReid("Re-identifying…");
+    const res = await api.reidentifySpeakers(rec.id);
+    if (res.error) {
+      setReid(`Failed: ${res.error}`);
+      return;
+    }
+    if (res.meta) onMetaChanged(res.meta);
+    api.getTranscriptSegments(rec.id).then(setSegs);
+    api.getSpeakers(rec.id).then(setSpeakers);
+    setReid(res.changed ? "Speaker names updated" : "No change");
+  };
+  const seek = (sec: number) => playerRef.current?.seek(sec);
+
+  const copySection = (key: string, text: string) => {
+    api.copyText(text).then(() => {
+      setCopied(key);
+      setTimeout(() => setCopied((c) => (c === key ? null : c)), 1500);
+    });
+  };
+  // same format as transcript.md, for pasting into an AI chat
+  const copyTranscript = () =>
+    api
+      .transcriptMarkdown(rec.id)
+      .then((md) => md && copySection("transcript", md));
+
+  // One source of truth for copied summary sections. Each section
+  // title travels with the text, and Copy summary is the same list joined up
+  const summarySections = useMemo(() => {
+    if (!summary) return [];
+    return summaryClipboardSections(summary, rec.title);
+  }, [summary, rec.title]);
+
+  const sectionText = (id: string) => {
+    const s = summarySections.find((x) => x.id === id);
+    return s ? `${s.title}\n${s.body}` : "";
+  };
+  const allSectionsText = summarySections
+    .map((s) => `${s.title}\n${s.body}`)
+    .join("\n\n");
+
+  const copyLabel = (id: string, label: string) =>
+    copied === id ? "Copied" : label;
+
+  const sectionHead = (id: string, title: string) => (
+    <div className="a-h">
+      <h2>{title}</h2>
+      <button
+        className="a-copy"
+        title="Copy to clipboard"
+        onClick={() => copySection(id, sectionText(id))}
+      >
+        {copyLabel(id, "Copy")}
+      </button>
+    </div>
+  );
+
+  const hasText = segs !== null && lanes.length > 0;
+
+  return (
+    <div className="meeting">
+      <div className="doc">
+        <article className="col">
+          <p className="eyebrow">
+            {meetingWhen(rec)}
+          </p>
+          {editTitle !== null ? (
+            <input
+              className="title-input"
+              autoFocus
+              aria-label="Meeting title"
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") saveTitle();
+                if (e.key === "Escape") setEditTitle(null);
+              }}
+              onBlur={saveTitle}
+            />
+          ) : (
+            <h1 className="title" dir={textDir(rec.title)}>
+              {rec.title}
+              <button
+                className="icon title-edit"
+                title="Rename meeting"
+                aria-label="Rename meeting"
+                onClick={() => setEditTitle(rec.title)}
+              >
+                <Pencil size={14} aria-hidden="true" />
+              </button>
+            </h1>
+          )}
+
+          <p className="byline">
+            {hasText
+              ? lanes.map((l) => (
+                  <span
+                    key={l.name}
+                    title="Share of the time anyone was speaking"
+                    style={{ "--sc": colorOf(l.name) } as CSSProperties}
+                  >
+                    <i className="by-dot" />
+                    <bdi>{l.name}</bdi>{" "}
+                    {spoken > 0 ? `${Math.round((l.total / spoken) * 100)}%` : ""}
+                  </span>
+                ))
+              : // until a voice has a name, the meeting is its two tracks
+                rec.tracks.map((t) => (
+                  <span key={t}>
+                    <i className="by-dot" />
+                    {TRACK_NAME[t]}
+                  </span>
+                ))}
+          </p>
+
+          <div className="tools">
+            {summary && !generating && (
+              <button onClick={() => copySection("all", allSectionsText)}>
+                {copyLabel("all", "Copy summary")}
+              </button>
+            )}
+            {hasText && (
+              <button
+                onClick={copyTranscript}
+                title="Copy transcript as Markdown (for pasting into an AI chat)"
+              >
+                {copyLabel("transcript", "Copy transcript as Markdown")}
+              </button>
+            )}
+            <button onClick={() => api.revealRecording(rec.id)}>
+              Show in Finder
+            </button>
+            {folder && (
+              <button onClick={() => copySection("folder", folder)}>
+                {copyLabel("folder", "Copy folder path")}
+              </button>
+            )}
+          </div>
+
+          {rec.audioDeletedAt && (
+            <p className="hint">
+              Raw audio was deleted{" "}
+              {new Date(rec.audioDeletedAt).toLocaleString()} to reclaim disk
+              space (Settings → Storage). Playback and re-transcription are no
+              longer possible.
+            </p>
+          )}
+
+          {steps && progress && (
+            <section aria-label="Processing">
+              <ol className="pipe">
+                {steps.map((s, i) => (
+                  <li key={s.name} data-state={s.state}>
+                    <span className="pipe-n">
+                      {s.state === "done" ? (
+                        <Check size={11} aria-label="Done" />
+                      ) : (
+                        i + 1
+                      )}
+                    </span>
+                    <span className="pipe-name">
+                      {s.name}
+                      {s.state === "now" && stepDetail(progress) && (
+                        <small>{stepDetail(progress)}</small>
+                      )}
+                    </span>
+                    <span className="pipe-pct">
+                      {s.state === "now"
+                        ? s.pct === undefined
+                          ? "Working"
+                          : `${s.pct}%`
+                        : s.state === "off"
+                          ? "Off"
+                          : ""}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+              <p className="note">
+                The recording is saved. These steps keep running while you read
+                another meeting.
+              </p>
+            </section>
+          )}
+
+          {progress?.phase === "error" && (
+            <div className="warn-banner">
+              Transcription failed: {progress.message}
+            </div>
+          )}
+
+          {segs !== null && lanes.length === 0 && !steps && (
+            <div className="untx">
+              <p className="hint">
+                No transcript yet - transcribe this recording to see who spoke
+                when, plus the full text.
+              </p>
+              {!rec.audioDeletedAt && (
+                <button className="primary" onClick={onTranscribe}>
+                  Transcribe
+                </button>
+              )}
+            </div>
+          )}
+
+          {(hasText || summary || generating || genError) && (
+            <section aria-label="Summary">
+              {generating && (
+                <>
+                  <h2 className="a-h">Summary</h2>
+                  <p className="hint">
+                    Reading the transcript with {ai?.name ?? "AI"} - usually
+                    15–60 seconds…
+                  </p>
+                  <span className="bar indeterminate">
+                    <i />
+                  </span>
+                </>
+              )}
+              {genError && <div className="warn-banner">{genError}</div>}
+
+              {!generating && !summary && !genError && (
+                <>
+                  <h2 className="a-h">Summary</h2>
+                  <p className="hint">
+                    {ai === null
+                      ? "Checking for the AI tool…"
+                      : ai.available
+                        ? `Generate an executive summary, action items, and key decisions from the transcript. Runs through your locally installed ${ai.name} using your own login - no API key involved.`
+                        : `${ai.reason}. Install ${ai.name} and sign in to enable AI summaries, pick another tool or set the binary path in Settings.`}
+                  </p>
+                </>
+              )}
+
+              {summary && !generating && (
+                <>
+                  {sectionHead("exec", "Summary")}
+                  <p className="sum" dir={textDir(summary.executiveSummary)}>
+                    {summary.executiveSummary}
+                  </p>
+                  {summary.actionItems.length > 0 && (
+                    <>
+                      {sectionHead("action", "Action items")}
+                      <ul className="list acts">
+                        {summary.actionItems.map((a, i) => (
+                          <li key={i} dir={textDir(a.text)}>
+                            {a.owner && <b>{a.owner} </b>}
+                            {a.text}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {summary.keyDecisions.length > 0 && (
+                    <>
+                      {sectionHead("decisions", "Decisions")}
+                      <ul className="list">
+                        {summary.keyDecisions.map((d, i) => (
+                          <li key={i} dir={textDir(d)}>
+                            {d}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {summary.openQuestions.length > 0 && (
+                    <>
+                      {sectionHead("questions", "Open questions")}
+                      <ul className="list">
+                        {summary.openQuestions.map((q, i) => (
+                          <li key={i} dir={textDir(q)}>
+                            {q}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </>
+              )}
+
+              {!generating && (summary || (hasText && ai?.available)) && (
+                <p className="sum-meta">
+                  {summary && (
+                    <span>
+                      Generated {new Date(summary.generatedAt).toLocaleString()}{" "}
+                      · {summary.model} · local{" "}
+                      {summary.provider ?? "Claude Code"}
+                    </span>
+                  )}
+                  {hasText && ai?.available && (
+                    <button onClick={onGenerate} disabled={!!job}>
+                      {summary ? "Regenerate summary" : "Generate summary"}
+                    </button>
+                  )}
+                </p>
+              )}
+            </section>
+          )}
+
+          {rec.hasScreen && (
+            <section aria-label="Screen recording">
+              <h2 className="a-h">Screen recording</h2>
+              <video
+                className="screen"
+                controls
+                preload="metadata"
+                src={`media://rec/${rec.id}/screen.webm`}
+                ref={screenVideoRef}
+              />
+              <p className="hint">
+                The video follows the player below - press play there (or click
+                a speaker's bar) and it stays in sync, sound included.
+              </p>
+            </section>
+          )}
+
+          {hasText && (
+            <section aria-label="Speakers">
+              <div className="a-h">
+                <h2>Speakers</h2>
+                <span className="a-h-side">
+                  {reid && <span className="hint">{reid}</span>}
+                  <button
+                    title="Re-run speaker naming with your current voiceprints and name; text edits stay"
+                    disabled={reid === "Re-identifying…"}
+                    onClick={reidentify}
+                  >
+                    Re-identify speakers
+                  </button>
+                </span>
+              </div>
+              <SpeakerTimeline
+                lanes={lanes}
+                duration={duration}
+                curTime={curTime}
+                speakers={speakers}
+                colorOf={colorOf}
+                onSeek={seek}
+                follow={follow}
+                onFollow={setFollow}
+                onRename={renameSpeaker}
+              />
+              {rec.diarization && rec.diarization !== "ok" && (
+                <p className="hint">
+                  Speaker identification skipped: {rec.diarization}
+                </p>
+              )}
+            </section>
+          )}
+
+          {segs !== null && segs.length > 0 && (
+            <section aria-label="Transcript">
+              <div className="rule">
+                <h2>Transcript</h2>
+                {rec.polishedAt && (
+                  <span
+                    className="badge ok"
+                    title={`Polished ${new Date(rec.polishedAt).toLocaleString()}`}
+                  >
+                    Polished
+                  </span>
+                )}
+                <span className="rule-side">
+                  {ai?.available && (
+                    <button onClick={onLint} disabled={!!job}>
+                      {linting ? "Polishing…" : `Polish with ${ai.name}`}
+                    </button>
+                  )}
+                  <button onClick={() => setShowTx((v) => !v)}>
+                    {showTx ? "Hide" : "Show"}
+                  </button>
+                </span>
+              </div>
+              {linting && (
+                <>
+                  <p className="hint">
+                    Fixing recognition errors and normalizing terms - the
+                    original is kept as transcript.raw.json…
+                  </p>
+                  <span className="bar indeterminate">
+                    <i />
+                  </span>
+                </>
+              )}
+              {lintMsg && !linting && <p className="hint">{lintMsg}</p>}
+              {showTx && (
+                <Transcript
+                  segs={segs}
+                  curTime={curTime}
+                  follow={follow}
+                  colorOf={colorOf}
+                  onSeek={seek}
+                />
+              )}
+            </section>
+          )}
+        </article>
+      </div>
+
+      {!rec.audioDeletedAt && (
+        <MeetingPlayer
+          recId={rec.id}
+          tracks={rec.tracks}
+          durationSec={rec.durationSec}
+          ribbon={ribbon}
+          onTime={setCurTime}
+          handleRef={playerRef}
+          follower={rec.hasScreen ? screenVideoRef : undefined}
+          follow={follow}
+          onFollow={segs?.length ? setFollow : undefined}
+        />
+      )}
+    </div>
+  );
+}

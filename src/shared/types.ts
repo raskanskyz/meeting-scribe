@@ -1,3 +1,5 @@
+import type { Appearance } from "./appearance";
+
 export interface Settings {
   recordingsDir: string;
   language: string;
@@ -44,6 +46,8 @@ export interface Settings {
   hideFromCapture: boolean;
   /** how meeting audio is captured; 'auto' prefers loopback when macOS supports it */
   systemCapture: "auto" | "loopback" | "blackhole";
+  /** light or dark window; 'system' follows macOS */
+  appearance: Appearance;
 }
 
 /** How the call-audio track is captured. `loopback` taps the system audio

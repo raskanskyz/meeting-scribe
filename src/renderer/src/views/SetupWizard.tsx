@@ -396,7 +396,7 @@ export default function SetupWizard({ settings, onChange }: Props) {
               />
               <ChoiceCard
                 title="Skip for now"
-                detail="Transcripts label turns as mic / meeting only. Enable later in Settings."
+                detail="Transcripts label turns as Mic / Call audio only. Enable later in Settings."
                 active={!settings.diarize}
                 onPick={() => patch({ diarize: false })}
               />
@@ -618,7 +618,7 @@ export default function SetupWizard({ settings, onChange }: Props) {
             <span className="eyebrow">All set</span>
             <h2>You're ready to record</h2>
             <ul className="wiz-summary">
-              <li>{modelReady ? '✓' : '…'} Transcription model {modelReady ? 'downloaded' : 'still downloading - check the Models tab'}</li>
+              <li>{modelReady ? '✓' : '…'} Transcription model {modelReady ? 'downloaded' : 'still downloading - check Settings → Transcription models'}</li>
               <li>
                 {loopback
                   ? tapProbe === 'ok'
@@ -634,8 +634,8 @@ export default function SetupWizard({ settings, onChange }: Props) {
               <li>{cal?.status === 'ok' ? '✓ Calendar connected' : '- Calendar not connected'}</li>
             </ul>
             <p className="hint">
-              Pick a meeting from the Meetings tab (or just hit Record), talk, stop - the transcript,
-              speakers and summary land in the Library.
+              Pick a meeting under Up next (or just hit New recording), talk, stop - the transcript,
+              speakers and summary open as a page in the meeting list.
             </p>
           </section>
         )}

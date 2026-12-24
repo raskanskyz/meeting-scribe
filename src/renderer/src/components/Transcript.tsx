@@ -1,5 +1,6 @@
 import { useEffect, useRef, type CSSProperties } from "react";
 import { fmtTs } from "../fmt";
+import { textDir } from "../textDir";
 import type { TranscriptSegment } from "../../../shared/types";
 
 interface Props {
@@ -29,48 +30,49 @@ export default function Transcript({
   // follow the most recent voice
   const active = playing.length ? playing[playing.length - 1] : -1;
 
-  // scroll only the transcript box (scrollIntoView would move the page too),
-  // putting the live segment a third of the way down
+  // the transcript scrolls with the page, so the page is what moves: the live
+  // row is brought a third of the way down its scroller
   useEffect(() => {
-    const el = box.current;
-    const seg = el?.querySelector<HTMLElement>(`[data-i="${active}"]`);
-    if (!follow || !el || !seg) return;
-    el.scrollTo({
-      top: seg.offsetTop - el.clientHeight / 3,
+    const seg = box.current?.querySelector<HTMLElement>(`[data-i="${active}"]`);
+    const scroller = box.current?.closest<HTMLElement>(".doc");
+    if (!follow || !seg || !scroller) return;
+    const top =
+      seg.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top +
+      scroller.scrollTop;
+    scroller.scrollTo({
+      top: top - scroller.clientHeight / 3,
       behavior: "smooth",
     });
   }, [active, follow]);
 
   return (
-    <div className="transcript" ref={box}>
+    <div className="tx" ref={box}>
       {segs.map((s, i) => {
         const prev = segs[i - 1];
-        const changed = !prev || prev.speaker !== s.speaker;
-        let cls = changed ? "tx-seg tx-turn" : "tx-seg";
-        if (playing.includes(i)) cls += " active";
+        const turn = !prev || prev.speaker !== s.speaker;
+        let cls = turn ? "seg turn" : "seg";
+        if (playing.includes(i)) cls += " on";
         return (
-          <div
+          <p
             className={cls}
+            // the row, not just its text: a Hebrew row puts its speaker on the
+            // right, where a Hebrew reader starts the line
+            dir={textDir(s.text)}
             style={{ "--sc": colorOf(s.speaker) } as CSSProperties}
             key={i}
             data-i={i}
           >
-            {changed && (
-              <div className="tx-head">
-                <span className="tx-who">{s.speaker}</span>
-                <button
-                  className="tx-ts tx-jump"
-                  title="Play from here"
-                  onClick={() => onSeek(s.start)}
-                >
-                  {fmtTs(s.start)}
-                </button>
-              </div>
-            )}
-            <span className="tx-text" dir="auto">
-              {s.text}
-            </span>
-          </div>
+            <button
+              className="seg-who"
+              title="Play from here"
+              onClick={() => onSeek(s.start)}
+            >
+              {turn && <b dir={textDir(s.speaker)}>{s.speaker}</b>}
+              <time>{fmtTs(s.start)}</time>
+            </button>
+            <span className="seg-text">{s.text}</span>
+          </p>
         );
       })}
     </div>

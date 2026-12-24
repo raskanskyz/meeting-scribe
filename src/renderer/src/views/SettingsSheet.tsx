@@ -1,0 +1,794 @@
+import { useEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
+import { api } from "../api";
+import DownloadError from "../components/DownloadError";
+import ProviderPicker from "../components/ProviderPicker";
+import Toggle from "../components/Toggle";
+import { useModalFocus } from "../modalFocus";
+import type { Appearance } from "../../../shared/appearance";
+import {
+  CURATED_MODELS,
+  type AudioSetupStatus,
+  type DownloadProgress,
+  type Settings,
+} from "../../../shared/types";
+
+export type SettingsGroup =
+  | "recording"
+  | "speakers"
+  | "ai"
+  | "privacy"
+  | "storage"
+  | "models"
+  | "appearance";
+
+const GROUPS: { id: SettingsGroup; label: string }[] = [
+  { id: "recording", label: "Recording" },
+  { id: "speakers", label: "Speakers" },
+  { id: "ai", label: "Polish and summaries" },
+  { id: "privacy", label: "Privacy" },
+  { id: "storage", label: "Storage" },
+  { id: "models", label: "Transcription models" },
+  { id: "appearance", label: "Appearance" },
+];
+
+const THEMES: { id: Appearance; label: string; detail: string }[] = [
+  { id: "system", label: "Match macOS", detail: "Light or dark with the system" },
+  { id: "light", label: "Light", detail: "Always light" },
+  { id: "dark", label: "Dark", detail: "Always dark" },
+];
+
+interface Props {
+  group: SettingsGroup;
+  onGroup: (g: SettingsGroup) => void;
+  onClose: () => void;
+  settings: Settings;
+  onChange: (s: Settings) => void;
+  devices: MediaDeviceInfo[];
+  micId: string;
+  setMicId: (id: string) => void;
+  recordScreen: boolean;
+  setRecordScreen: (v: boolean) => void;
+  /** a recording is running: its microphone cannot change under it */
+  recording: boolean;
+}
+
+export default function SettingsSheet({
+  group,
+  onGroup,
+  onClose,
+  settings,
+  onChange,
+  devices,
+  micId,
+  setMicId,
+  recordScreen,
+  setRecordScreen,
+  recording,
+}: Props) {
+  const [downloaded, setDownloaded] = useState<string[]>([]);
+  const [progress, setProgress] = useState<Record<string, DownloadProgress>>(
+    {},
+  );
+  const [newLang, setNewLang] = useState("");
+  const [audioNote, setAudioNote] = useState("");
+  // transient "Saved" tick so silent onBlur saves are visible
+  const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<number | undefined>(undefined);
+  const [audio, setAudio] = useState<AudioSetupStatus | null>(null);
+  const [voices, setVoices] = useState<string[]>([]);
+  const body = useRef<HTMLDivElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
+  useModalFocus(sheet);
+
+  const refreshModels = () => api.downloadedModels().then(setDownloaded);
+  useEffect(() => {
+    refreshModels();
+    api.voiceprintNames().then(setVoices);
+    return () => clearTimeout(savedTimer.current);
+  }, []);
+
+  useEffect(
+    () =>
+      api.onModelProgress((p) => {
+        setProgress((prev) => ({ ...prev, [p.repo]: p }));
+        if (p.done && !p.error) refreshModels();
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    api.audioStatus().then(setAudio);
+  }, [settings.systemCapture]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // text fields save on blur, and closing unmounts them without one
+      (document.activeElement as HTMLElement | null)?.blur();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  useEffect(() => {
+    body.current?.scrollTo({ top: 0 });
+  }, [group]);
+
+  const save = async (patch: Partial<Settings>) => {
+    onChange(await api.setSettings(patch));
+    setSaved(true);
+    clearTimeout(savedTimer.current);
+    savedTimer.current = window.setTimeout(() => setSaved(false), 1800);
+  };
+
+  const pickFolder = async () => {
+    const dir = await api.pickFolder();
+    if (dir) save({ recordingsDir: dir });
+  };
+
+  const addMapping = () => {
+    const lang = newLang.trim().toLowerCase();
+    if (
+      !lang ||
+      lang === "auto" ||
+      settings.modelMap[lang] ||
+      !downloaded.length
+    )
+      return;
+    save({ modelMap: { ...settings.modelMap, [lang]: downloaded[0] } });
+    setNewLang("");
+  };
+
+  const removeMapping = (lang: string) => {
+    const { [lang]: _, ...rest } = settings.modelMap;
+    save({ modelMap: rest });
+  };
+
+  const download = (repo: string) => {
+    setProgress((prev) => ({ ...prev, [repo]: { repo, pct: 0, done: false } }));
+    api.downloadModel(repo);
+  };
+
+  const title = GROUPS.find((g) => g.id === group)!.label;
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div
+        className="sheet"
+        ref={sheet}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <nav className="sheet-nav" aria-label="Settings groups">
+          <p className="sec-h">Settings</p>
+          {GROUPS.map((g) => (
+            <button
+              key={g.id}
+              className={g.id === group ? "on" : undefined}
+              aria-current={g.id === group ? "page" : undefined}
+              onClick={() => onGroup(g.id)}
+            >
+              {g.label}
+            </button>
+          ))}
+          <span className="sheet-nav-space" />
+          <button
+            className="link"
+            onClick={async () => {
+              onClose();
+              onChange(await api.setSettings({ onboardedAt: "" }));
+            }}
+          >
+            Run setup again
+          </button>
+        </nav>
+
+        <div className="sheet-body" ref={body}>
+          <header className="sheet-head">
+            <h2>{title}</h2>
+            <span
+              className={saved ? "saved-tick show" : "saved-tick"}
+              aria-live="polite"
+            >
+              <Check size={12} aria-hidden="true" /> Saved
+            </span>
+            <button onClick={onClose}>Done</button>
+          </header>
+
+          {group === "recording" && (
+            <>
+              <div className="field">
+                <label htmlFor="set-mic">Microphone</label>
+                <select
+                  id="set-mic"
+                  value={micId}
+                  disabled={recording}
+                  onChange={(e) => setMicId(e.target.value)}
+                >
+                  {devices.map((d) => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {d.label || d.deviceId.slice(0, 12)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="field">
+                <label htmlFor="set-capture">Meeting audio capture</label>
+                <select
+                  id="set-capture"
+                  value={settings.systemCapture}
+                  onChange={(e) => {
+                    save({
+                      systemCapture: e.target
+                        .value as Settings["systemCapture"],
+                    });
+                    setAudioNote("");
+                  }}
+                >
+                  <option value="auto">
+                    Automatic - system audio when supported
+                  </option>
+                  <option value="loopback">System audio (macOS 14.2+)</option>
+                  <option value="blackhole">BlackHole virtual device</option>
+                </select>
+                <p className="hint">
+                  {audio?.mode === "loopback" ? (
+                    <>
+                      Using <b>system audio</b> - recorded straight from your
+                      Mac's output. No driver, no output switching, volume keys
+                      keep working. Captures what's actually played, so unmute
+                      before recording.
+                    </>
+                  ) : (
+                    <>
+                      Using <b>BlackHole</b>
+                      {audio &&
+                        !audio.loopbackSupported &&
+                        " (this macOS is older than 14.2)"}{" "}
+                      - needs the BlackHole driver and a Multi-Output Device,
+                      and the app switches your sound output while recording
+                      (volume keys go dead; use the volume slider on the
+                      recording page).
+                    </>
+                  )}
+                </p>
+                {audio?.mode === "blackhole" && (
+                  <button
+                    onClick={async () => {
+                      const res = await api.audioEnsure(true);
+                      setAudioNote(
+                        res.error ??
+                          `"${res.deviceName}" rebuilt, paired with ${res.pairedWith ?? "your speakers"}.`,
+                      );
+                    }}
+                  >
+                    Rebuild audio device for current speakers
+                  </button>
+                )}
+                {audioNote && <p className="hint">{audioNote}</p>}
+              </div>
+
+              {audio?.mode === "blackhole" && (
+                <div className="field">
+                  <label htmlFor="set-output">
+                    Meeting output device (auto-selected while recording,
+                    restored after; empty = off)
+                  </label>
+                  <input
+                    id="set-output"
+                    defaultValue={settings.outputDevice}
+                    onBlur={(e) =>
+                      e.target.value.trim() !== settings.outputDevice &&
+                      save({ outputDevice: e.target.value.trim() })
+                    }
+                  />
+                </div>
+              )}
+
+              <div className="field">
+                <label className="check">
+                  <Toggle
+                    on={recordScreen}
+                    onChange={setRecordScreen}
+                    label="Record the screen"
+                  />
+                  <span>Record the screen</span>
+                </label>
+                <p className="hint">
+                  You pick the screen or window when recording starts.
+                </p>
+              </div>
+
+              <div className="field">
+                <label htmlFor="set-lang">
+                  Default transcription language (ISO code, e.g. he, en - or
+                  auto)
+                </label>
+                <input
+                  id="set-lang"
+                  className="short"
+                  defaultValue={settings.language}
+                  key={settings.language}
+                  onBlur={(e) =>
+                    e.target.value !== settings.language &&
+                    save({ language: e.target.value.trim() })
+                  }
+                />
+              </div>
+            </>
+          )}
+
+          {group === "speakers" && (
+            <>
+              <div className="field">
+                <label className="check">
+                  <Toggle
+                    on={settings.diarize}
+                    onChange={(on) => save({ diarize: on })}
+                    label="Name speakers by voice"
+                  />
+                  <span>
+                    Name speakers by voice - split the meeting into individual
+                    speakers (NVIDIA Nemotron, runs fully locally)
+                  </span>
+                </label>
+                <p className="hint">
+                  Requires a free Hugging Face account: accept the terms at{" "}
+                  <code>hf.co/pyannote/speaker-diarization-community-1</code>{" "}
+                  (its voice-embedding model powers speaker recognition), then
+                  paste a read token below. The first transcription downloads
+                  the models (~200 MB speaker model, ~30 MB voice model) plus
+                  Python dependencies (one-time, ~1 GB); after that everything
+                  runs offline. Rename a speaker once on a meeting's page and
+                  they'll be recognized by voice in future recordings.
+                </p>
+              </div>
+              <div className="field">
+                <label htmlFor="set-hf">Hugging Face token</label>
+                <div className="row">
+                  <input
+                    id="set-hf"
+                    type="password"
+                    placeholder="hf_…"
+                    defaultValue={settings.hfToken}
+                    onBlur={(e) =>
+                      e.target.value.trim() !== settings.hfToken &&
+                      save({ hfToken: e.target.value.trim() })
+                    }
+                  />
+                  <button
+                    title="Opens huggingface.co/settings/tokens in your browser"
+                    onClick={() =>
+                      api.openExternal("https://huggingface.co/settings/tokens")
+                    }
+                  >
+                    Get token ↗
+                  </button>
+                </div>
+                <p className="hint">
+                  Also fixes 401 model download errors and unlocks gated repos.
+                </p>
+              </div>
+              <div className="field">
+                <label htmlFor="set-owner">Your name</label>
+                <select
+                  id="set-owner"
+                  value={settings.ownerName}
+                  onChange={(e) => save({ ownerName: e.target.value })}
+                >
+                  <option value="">Not set</option>
+                  {[
+                    ...new Set([...voices, settings.ownerName].filter(Boolean)),
+                  ].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+                <p className="hint">
+                  Which saved voiceprint is you. You always count as invited,
+                  and if none of the voices on your mic matches a voiceprint,
+                  the one talking most is named after you. Applies to the next
+                  transcription.
+                </p>
+              </div>
+              <div className="field">
+                <label htmlFor="set-strict">Voice recognition strictness</label>
+                <div className="row">
+                  <span className="range-end">More matches</span>
+                  <input
+                    id="set-strict"
+                    type="range"
+                    min={0.3}
+                    max={0.8}
+                    step={0.05}
+                    value={settings.matchThreshold}
+                    onChange={(e) =>
+                      save({ matchThreshold: Number(e.target.value) })
+                    }
+                  />
+                  <span className="range-end">Stricter</span>
+                  <span className="badge">
+                    {settings.matchThreshold.toFixed(2)}
+                  </span>
+                </div>
+                <p className="hint">
+                  How closely a voice must match a saved voiceprint before it's
+                  auto-named (default 0.55). Lower it if people you've already
+                  named keep showing up as "Speaker N"; raise it if speakers get
+                  labeled with the wrong name. Applies to the next
+                  transcription.
+                </p>
+              </div>
+            </>
+          )}
+
+          {group === "ai" && (
+            <>
+              <div className="field">
+                <p className="hint">
+                  Generated by an AI command-line tool installed on this
+                  machine, using your own login for it - no API key is stored
+                  or needed. The transcript goes to the tool you pick and
+                  nowhere else. Leave the path empty to auto-detect.
+                </p>
+                <ProviderPicker settings={settings} patch={(p) => save(p)} />
+              </div>
+              <div className="field">
+                <label className="check">
+                  <Toggle
+                    on={settings.lintTranscripts}
+                    onChange={(on) => save({ lintTranscripts: on })}
+                    label="Automatically polish new transcripts"
+                  />
+                  <span>
+                    Automatically polish new transcripts (fix recognition
+                    errors, normalize terms)
+                  </span>
+                </label>
+                <label className="check">
+                  <Toggle
+                    on={settings.autoSummarize}
+                    onChange={(on) => save({ autoSummarize: on })}
+                    label="Automatically generate a summary after transcription"
+                  />
+                  <span>
+                    Automatically generate a summary after transcription
+                  </span>
+                </label>
+              </div>
+              {settings.provider === "codex" ? (
+                <>
+                  <div className="field">
+                    <label htmlFor="set-codex">
+                      Codex binary path (empty = auto-detect)
+                    </label>
+                    <input
+                      id="set-codex"
+                      key="codexBinary"
+                      defaultValue={settings.codexBinary}
+                      placeholder="/opt/homebrew/bin/codex"
+                      onBlur={(e) =>
+                        e.target.value.trim() !== settings.codexBinary &&
+                        save({ codexBinary: e.target.value.trim() })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="set-codex-model">
+                      Model (passed to codex exec --model; empty = Codex
+                      default)
+                    </label>
+                    <input
+                      id="set-codex-model"
+                      className="short"
+                      key="codexModel"
+                      defaultValue={settings.codexModel}
+                      onBlur={(e) =>
+                        e.target.value.trim() !== settings.codexModel &&
+                        save({ codexModel: e.target.value.trim() })
+                      }
+                    />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="field">
+                    <label htmlFor="set-claude">
+                      Claude binary path (empty = auto-detect)
+                    </label>
+                    <input
+                      id="set-claude"
+                      key="claudeBinary"
+                      defaultValue={settings.claudeBinary}
+                      placeholder="/opt/homebrew/bin/claude"
+                      onBlur={(e) =>
+                        e.target.value.trim() !== settings.claudeBinary &&
+                        save({ claudeBinary: e.target.value.trim() })
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="set-claude-model">
+                      Summary model (alias passed to claude --model)
+                    </label>
+                    <input
+                      id="set-claude-model"
+                      className="short"
+                      key="summaryModel"
+                      defaultValue={settings.summaryModel}
+                      placeholder="sonnet"
+                      onBlur={(e) =>
+                        e.target.value.trim() !== settings.summaryModel &&
+                        save({ summaryModel: e.target.value.trim() })
+                      }
+                    />
+                  </div>
+                </>
+              )}
+            </>
+          )}
+
+          {group === "privacy" && (
+            <>
+              <div className="field">
+                <label className="check">
+                  <Toggle
+                    on={settings.offlineMode}
+                    onChange={(on) => save({ offlineMode: on })}
+                    label="Offline mode"
+                  />
+                  <span>Offline mode - nothing leaves this Mac</span>
+                </label>
+                <p className="hint">
+                  Disables AI polish and summaries, blocks model downloads, and
+                  forces the transcription sidecars fully offline
+                  (transcription and speaker identification run from
+                  already-downloaded local models). Recordings and transcripts
+                  are still saved locally; recordings made while this is on get
+                  no polish or summary, and you can generate them by hand
+                  later. Also available as a switch at the bottom of the
+                  meeting list.
+                </p>
+              </div>
+              <div className="field">
+                <label className="check">
+                  <Toggle
+                    on={settings.screenContext && !settings.offlineMode}
+                    disabled={settings.offlineMode}
+                    onChange={(on) => save({ screenContext: on })}
+                    label="Screen context"
+                  />
+                  <span>
+                    Screen context - polish and summaries also see screenshots
+                  </span>
+                </label>
+                <p className="hint">
+                  Off by default. For recordings with a screen video, up to 10
+                  screenshots taken when the screen changed, plus the text read
+                  from them on this Mac, are sent to the AI tool together with
+                  the transcript. They can show other people's information.
+                  Unavailable in offline mode; if it fails, polish and
+                  summaries use the transcript alone.
+                </p>
+              </div>
+              <div className="field">
+                <label className="check">
+                  <Toggle
+                    on={settings.hideFromCapture}
+                    onChange={(on) => save({ hideFromCapture: on })}
+                    label="Invisible to screen sharing"
+                  />
+                  <span>
+                    Invisible to screen sharing - the app never appears in
+                    shared screens or recordings
+                  </span>
+                </label>
+                <p className="hint">
+                  Applies to every capture path (Zoom, Meet, QuickTime, this
+                  app's own screen recording). While recording, the menu-bar
+                  icon and Dock stay neutral too (no red REC) - use the app
+                  window or the tray menu to check recording state. Note it
+                  also hides the app from your own screenshots - turn it off
+                  temporarily if you need one.
+                </p>
+              </div>
+            </>
+          )}
+
+          {group === "storage" && (
+            <>
+              <div className="field">
+                <label htmlFor="set-folder">Recordings folder</label>
+                <div className="row">
+                  <input
+                    id="set-folder"
+                    className="grow"
+                    value={settings.recordingsDir}
+                    readOnly
+                  />
+                  <button onClick={pickFolder}>Choose…</button>
+                </div>
+              </div>
+              <div className="field">
+                <label className="check">
+                  <Toggle
+                    on={settings.deleteAudioWhenDone}
+                    onChange={(on) => save({ deleteAudioWhenDone: on })}
+                    label="Delete the raw audio once processing is complete"
+                  />
+                  <span>Delete the raw audio once processing is complete</span>
+                </label>
+                <p className="hint">
+                  Removes <code>mic.webm</code> and <code>system.webm</code>{" "}
+                  after the transcript - and any polish and summary passes you
+                  have enabled - have all been written. The transcript, summary
+                  and speaker data are kept.
+                </p>
+                {settings.deleteAudioWhenDone && (
+                  <div className="warn-banner">
+                    The audio is deleted permanently and is not sent to the
+                    Trash. Those recordings can never be re-transcribed,
+                    re-diarized or played back.
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {group === "models" && (
+            <>
+              <p className="hint">
+                Models are downloaded from Hugging Face and run fully locally
+                (faster-whisper, CPU int8). A download that fails with a 401
+                needs a Hugging Face token:{" "}
+                <button className="link" onClick={() => onGroup("speakers")}>
+                  set it under Speakers
+                </button>
+                .
+              </p>
+              {CURATED_MODELS.map((m) => {
+                const isDownloaded = downloaded.includes(m.repo);
+                const isActive = settings.activeModel === m.repo;
+                const p = progress[m.repo];
+                const downloading = p && !p.done;
+                return (
+                  <div className="model" key={m.repo}>
+                    <div className="model-row">
+                      <div>
+                        <div className="model-name">
+                          {m.label}{" "}
+                          {m.recommended && (
+                            <span className="badge">recommended</span>
+                          )}{" "}
+                          {isActive && <span className="badge ok">active</span>}
+                        </div>
+                        <div className="hint">
+                          {m.repo} · ~{m.sizeGb} GB - {m.detail}
+                        </div>
+                      </div>
+                      {!isDownloaded && !downloading && (
+                        <button onClick={() => download(m.repo)}>
+                          Download
+                        </button>
+                      )}
+                      {isDownloaded && !isActive && (
+                        <button
+                          className="primary"
+                          onClick={() => save({ activeModel: m.repo })}
+                        >
+                          Use
+                        </button>
+                      )}
+                    </div>
+                    {downloading && (
+                      <>
+                        <div className="hint">Downloading - {p.pct}%</div>
+                        <span className="bar">
+                          <i style={{ width: `${p.pct}%` }} />
+                        </span>
+                      </>
+                    )}
+                    {p?.error && (
+                      <DownloadError error={p.error} details={p.errorDetails} />
+                    )}
+                  </div>
+                );
+              })}
+
+              <div className="field">
+                <label>Language → model mapping</label>
+                <p className="hint">
+                  Transcribing in a mapped language uses that model; unmapped
+                  languages and <code>auto</code> use the active model (
+                  {settings.activeModel}).
+                </p>
+                {Object.entries(settings.modelMap).map(([lang, repo]) => (
+                  <div className="row" key={lang}>
+                    <span className="badge">{lang}</span>
+                    <select
+                      className="grow"
+                      aria-label={`Model for ${lang}`}
+                      value={repo}
+                      onChange={(e) =>
+                        save({
+                          modelMap: {
+                            ...settings.modelMap,
+                            [lang]: e.target.value,
+                          },
+                        })
+                      }
+                    >
+                      {[...new Set([repo, ...downloaded])].map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      className="danger"
+                      onClick={() => removeMapping(lang)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+                <div className="row">
+                  <input
+                    className="short"
+                    placeholder="lang code (e.g. en)"
+                    aria-label="Language code to map"
+                    value={newLang}
+                    onChange={(e) => setNewLang(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && addMapping()}
+                  />
+                  <button
+                    onClick={addMapping}
+                    disabled={!newLang.trim() || !downloaded.length}
+                  >
+                    Add mapping
+                  </button>
+                </div>
+                {!downloaded.length && (
+                  <p className="hint">
+                    Download at least one model first to create mappings.
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+
+          {group === "appearance" && (
+            <fieldset className="field themes">
+              <legend>Theme</legend>
+              {THEMES.map((t) => (
+                <label
+                  key={t.id}
+                  className={
+                    settings.appearance === t.id ? "theme on" : "theme"
+                  }
+                >
+                  <input
+                    type="radio"
+                    name="appearance"
+                    checked={settings.appearance === t.id}
+                    onChange={() => save({ appearance: t.id })}
+                  />
+                  <span className={`theme-swatch ${t.id}`} aria-hidden="true" />
+                  <b>{t.label}</b>
+                  <small>{t.detail}</small>
+                </label>
+              ))}
+            </fieldset>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
