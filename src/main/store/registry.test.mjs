@@ -402,7 +402,8 @@ test("a Keychain dialog left open on one bucket's keys does not hold up a folder
   const first = await Promise.race([pending, "still waiting"]);
   assert.equal(first, "still waiting");
 
-  const away = await registry.forRole("away");
+  const away = await Promise.race([registry.forRole("away"), new Promise((r) => setTimeout(() => r("stuck"), 1000))]);
+  assert.notEqual(away, "stuck", "the folder store was handed out while the dialog was open");
   await away.put("note", "hello");
   assert.equal(fs.readFileSync(path.join(folder, "note"), "utf8"), "hello");
   t.setOffline(true);
