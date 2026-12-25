@@ -649,27 +649,33 @@ test("an address edit that keeps saved keys waits for the Keychain without holdi
   assert.match(server.requests[sent], /\/wait-new\/who$/);
 });
 
-test("keys replaced after an address edit unlocked its own keys, before its turn, are not overwritten with the older ones", async () => {
+test("keys replaced at the same address after an address edit unlocked its own keys are not overwritten with the older ones", async () => {
   const t = setup();
   const id = await t.registry.save(s3Config({ prefix: "race-old" }), keys());
   await t.registry.assign("library", id);
   let open;
   const settingsBusy = new Promise((r) => (open = r));
-  const { registry, vault, answer, inDecrypt } = await heldKeychain(t, () => settingsBusy);
+  const held = await heldKeychain(t, () => settingsBusy);
+  held.answer(); // unlocking finishes at once; only the queue is busy
+  let unlocked;
+  const edit = new Promise((r) => (unlocked = r));
+  const registry = createRegistry({
+    loadSettings: t.settings,
+    saveSettings: async (patch) => (await settingsBusy, t.setSettings(patch)),
+    vault: { ...held.vault, get: async (k) => { const got = await held.vault.get(k); unlocked(); return got; } },
+  });
 
-  // one change holds the queue while the edit unlocks its keys; another is
-  // queued ahead of the edit and replaces them
+  // one change holds the queue; the next one replaces the keys at the saved
+  // address; the edit moves the address and unlocks its keys in between
   const busy = registry.assign("away", id);
-  const replacing = registry.save({ ...s3Config({ prefix: "race-mid" }), id }, { accessKeyId: "newer-key", secretAccessKey: "newer-secret" });
+  const replacing = registry.save({ ...s3Config({ prefix: "race-old" }), id }, { accessKeyId: "newer-key", secretAccessKey: "newer-secret" });
   const editing = registry.save({ ...s3Config({ prefix: "race-new" }), id });
-  await inDecrypt;
-  answer();
-  await new Promise((r) => setTimeout(r, 50)); // the edit has the old keys and waits behind the other two
+  await edit; // the edit holds the old keys and is queued behind the other two
   open();
   await Promise.all([busy, replacing, editing]);
 
   assert.equal(t.settings().stores[0].prefix, "race-new");
-  const now = await vault.get(id);
+  const now = await held.vault.get(id);
   assert.equal(now.accessKeyId, "newer-key", "the edit moved the newer keys, not the ones it had unlocked earlier");
   assert.equal(now.target, JSON.stringify(["s3", server.endpoint, server.region, server.bucket, "race-new", true]));
 });
