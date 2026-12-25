@@ -259,6 +259,38 @@ describe("folder store", () => {
     }
   });
 
+  test("a store folder swapped for a link while a write is under way never lands the file outside", async () => {
+    const realOpen = fsp.open;
+    try {
+      for (const when of ["before the temp file is created", "after the temp file is written"]) {
+        const outer = fs.mkdtempSync(path.join(os.tmpdir(), "ms-folder-outer-"));
+        folders.push(outer);
+        fs.mkdirSync(path.join(outer, "elsewhere"));
+        const root = path.join(outer, "root");
+        fs.mkdirSync(path.join(root, "d"), { recursive: true });
+        const swap = () => {
+          fs.renameSync(path.join(root, "d"), path.join(outer, "moved"));
+          fs.symlinkSync(path.join(outer, "elsewhere"), path.join(root, "d"));
+        };
+        fsp.open = async (p, ...rest) => {
+          const partial = String(p).endsWith(".ms-partial");
+          if (partial && when.startsWith("before")) swap();
+          const fh = await realOpen(p, ...rest);
+          if (partial && when.startsWith("after")) {
+            const close = fh.close.bind(fh);
+            fh.close = async () => (await close(), swap());
+          }
+          return fh;
+        };
+        await assert.rejects(folderStore(root).put("d/new.txt", "body"), { name: "StoreError", code: "denied" }, when);
+        assert.deepEqual(fs.readdirSync(path.join(outer, "elsewhere")), [], `nothing was left outside (${when})`);
+        fs.rmSync(path.join(outer, "moved"), { recursive: true, force: true });
+      }
+    } finally {
+      fsp.open = realOpen;
+    }
+  });
+
   test("the chosen folder itself may be reached through a link", async () => {
     const outer = fs.mkdtempSync(path.join(os.tmpdir(), "ms-folder-outer-"));
     folders.push(outer);
