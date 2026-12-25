@@ -10,6 +10,8 @@ The screenshots below use made-up demo data.
 
 ![The same meeting further down: speaker timeline and transcript, in the dark appearance](docs/screenshots/meeting-dark.png)
 
+![A search for a phrase: the lines it was said in under each meeting, and the meeting opened at one of them](docs/screenshots/search.png)
+
 ![The Actions tab: the open action items of every meeting grouped by person, beside a meeting with two items ticked off](docs/screenshots/actions.png)
 
 ![Recording: the timer with the microphone, call audio and screen tracks](docs/screenshots/record.png)
