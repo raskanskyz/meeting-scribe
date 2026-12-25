@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -13,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,6 +23,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -37,7 +40,10 @@ fun RecordScreen(graph: Graph, onRecord: () -> Unit, onStop: () -> Unit) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(status.recordingId) { while (true) { now = System.currentTimeMillis(); delay(500) } }
     val recording = status.recordingId != null
-    val paired = graph.pairingStore.load() != null
+    var title by remember { mutableStateOf("") }
+    // A finished recording's title does not carry over to the next one.
+    LaunchedEffect(recording) { if (!recording) title = "" }
+    val paired by graph.paired.collectAsState()
     val last = recordings.firstOrNull { it.id != status.recordingId }
 
     Column(
@@ -55,6 +61,16 @@ fun RecordScreen(graph: Graph, onRecord: () -> Unit, onStop: () -> Unit) {
             formatClock(if (recording) now - status.startedAtMs else 0),
             style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
             modifier = Modifier.testTag("timer"),
+        )
+        Spacer(Modifier.height(24.dp))
+        OutlinedTextField(
+            value = title, singleLine = true, label = { Text("Title (optional)") },
+            onValueChange = {
+                title = it.take(MAX_TITLE)
+                val id = status.recordingId
+                if (id != null) graph.setTitle(id, title) else graph.nextTitle = title
+            },
+            modifier = Modifier.testTag("title").fillMaxWidth(0.8f),
         )
         Spacer(Modifier.height(24.dp))
         if (recording) {
@@ -82,3 +98,6 @@ fun RecordScreen(graph: Graph, onRecord: () -> Unit, onStop: () -> Unit) {
         }
     }
 }
+
+/** The Mac keeps at most 200 characters of a title. */
+private const val MAX_TITLE = 200

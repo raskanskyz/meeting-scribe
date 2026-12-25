@@ -51,8 +51,10 @@ class RecorderPipelineTest {
     @Test fun a_recording_killed_mid_capture_decodes_up_to_the_kill() {
         val out = killDuringProbe(killAfterMs = 6_000)
         val d = Support.decode(out)
-        // 6 s of real time; the encoder starts about a quarter second in and the last page (under a second) is lost.
-        assertTrue("only ${d.durationMs} ms survived a kill at 6 s", d.durationMs in 3_500..6_200)
+        val recordedAtKill = File(out.path + ".ms").readText().trim().toLong()
+        assertTrue("recorded only $recordedAtKill ms before the kill", recordedAtKill >= 4_000)
+        // The README says a killed file is readable to within two seconds of the kill.
+        assertTrue("$recordedAtKill ms recorded but only ${d.durationMs} ms survived", d.durationMs >= recordedAtKill - 2_000 && d.durationMs <= recordedAtKill + 200)
         val seen = app.meetingscribe.phone.ogg.OggScan.read(out)
         assertEquals("OggScan and the platform decoder disagree on the length", d.durationMs.toDouble(), seen.durationMs.toDouble(), 100.0)
         assertTrue(d.rms > 300)
@@ -67,6 +69,8 @@ class RecorderPipelineTest {
         assertEquals(1, done.size)
         val back = repo.get(r.id)!!
         assertEquals(State.WAITING, back.state)
-        assertTrue("duration ${back.durationMs}", back.durationMs in 2_500..4_200)
+        val recordedAtKill = File(out.path + ".ms").readText().trim().toLong()
+        assertTrue("recorded $recordedAtKill ms, finalised as ${back.durationMs}", back.durationMs >= recordedAtKill - 2_000 && back.durationMs <= recordedAtKill + 200)
+        assertTrue(back.interrupted)
     }
 }

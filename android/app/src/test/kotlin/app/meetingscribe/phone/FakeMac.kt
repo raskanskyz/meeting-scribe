@@ -15,6 +15,12 @@ import javax.net.ssl.SSLServerSocket
 /** A stand-in for the Mac's phone-link listener, over a real TLS stack with a real age identity. */
 class FakeMac(keystoreResource: String = "mac-test.p12", private val token: String = "tok-123", @Volatile var verdict: String = """{"status":"ingested"}""") {
     val identity: X25519Identity = X25519Identity.new()
+    /** Every PUT path in arrival order; [received] keeps only the last body per path. */
+    val puts: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+    /** When set, the audio PUT is refused with this status and JSON body, as the Mac does for a file that is too large. */
+    @Volatile var audioRefusal: Pair<Int, String>? = null
+    /** Time the Mac takes to answer a meta PUT, so a second sender can start while the first is mid-send. */
+    @Volatile var metaDelayMs: Long = 0
     val received: MutableMap<String, ByteArray> = java.util.Collections.synchronizedMap(linkedMapOf())
     private val server: SSLServerSocket
     val certSha256: String
@@ -56,8 +62,13 @@ class FakeMac(keystoreResource: String = "mac-test.p12", private val token: Stri
                 val reply: String
                 if (headers["authorization"] != "Bearer $token") { code = 401; reply = "" }
                 else if (method == "GET" && path == "/v1/hello") { code = 200; reply = """{"v":1,"name":"Test Mac","addrs":["127.0.0.1"],"device":"phone-1"}""" }
-                else if (path.endsWith("/audio")) { received[path] = body; code = 200; reply = """{"status":"received"}""" }
-                else { received[path] = body; reply = verdict; code = if (verdict.contains("\"rejected\"")) 422 else 200 }
+                else if (path.endsWith("/audio")) {
+                    puts += path
+                    val refusal = audioRefusal
+                    if (refusal != null) { code = refusal.first; reply = refusal.second }
+                    else { received[path] = body; code = 200; reply = """{"status":"received"}""" }
+                }
+                else { puts += path; Thread.sleep(metaDelayMs); received[path] = body; reply = verdict; code = if (verdict.contains("\"rejected\"")) 422 else 200 }
                 val out = s.getOutputStream()
                 out.write("HTTP/1.1 $code X\r\nContent-Length: ${reply.length}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n$reply".toByteArray())
                 out.flush()

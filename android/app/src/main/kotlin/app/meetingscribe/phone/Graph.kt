@@ -20,10 +20,24 @@ import java.net.InetAddress
 class Graph(context: Context) {
     private val app = context.applicationContext
     val repo = RecordingRepository(app.filesDir.resolve("recordings"))
-    var pairingStore: PairingStore = KeystorePairingStore(app)
+    private val keystoreStore = KeystorePairingStore(app)
+
+    /** Whether a pairing exists; screens read this because unsealing the pairing is a Keystore call. */
+    private val _paired = MutableStateFlow(keystoreStore.load() != null)
+    val paired: StateFlow<Boolean> = _paired
+
+    val pairingStore: PairingStore = object : PairingStore by keystoreStore {
+        override fun save(pairing: Pairing) { keystoreStore.save(pairing); _paired.value = true }
+        override fun clear() { keystoreStore.clear(); _paired.value = false }
+    }
 
     private val _recordings = MutableStateFlow<List<Recording>>(emptyList())
     val recordings: StateFlow<List<Recording>> = _recordings
+
+    /** The title typed before a recording starts; the service moves it onto the new recording. */
+    @Volatile var nextTitle: String = ""
+
+    fun setTitle(recordingId: String, title: String) { repo.update(recordingId) { it.copy(title = title) } }
 
     fun refresh() { _recordings.value = repo.list() }
 

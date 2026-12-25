@@ -21,7 +21,9 @@ class CaptureSender(
     private val clientFor: (Pairing) -> MacClient = ::MacClient,
     private val onChange: () -> Unit = {},
 ) {
-    fun sendPending(): SendOutcome {
+    fun sendPending(): SendOutcome = synchronized(LOCK) { sendLocked() }
+
+    private fun sendLocked(): SendOutcome {
         // A worker killed mid-send leaves SENDING behind; it is still unsent.
         repo.list().filter { it.state == State.SENDING }.forEach { r -> repo.update(r.id) { it.copy(state = State.WAITING) } }
         val waiting = repo.list().filter { it.state == State.WAITING }.sortedBy { it.startedAtMs }
@@ -38,13 +40,20 @@ class CaptureSender(
             onChange()
             val audioAge = File(scratch, "${r.id}.audio.ogg.age")
             val metaAge = File(scratch, "${r.id}.meta.json.age")
+            if (!repo.audio(r.id).isFile) {
+                // Nothing can ever be sent for it; keep it from blocking the newer recordings behind it.
+                repo.update(r.id) { it.copy(state = State.REJECTED, rejectedReason = "The audio file is missing on this phone.") }
+                onChange()
+                continue
+            }
             try {
                 encryptor.encrypt(repo.audio(r.id), audioAge)
                 metaAge.writeBytes(encryptor.encryptBytes(r.uploadMetaJson(android.os.Build.MODEL.orEmpty(), appVersion).toByteArray()))
                 when (val ack = client.send(address, r.id, audioAge, metaAge)) {
                     Ack.Ingested -> {
-                        repo.deleteAudio(r.id)
+                        // State first: a kill between the two steps must not leave a waiting recording with no audio.
                         repo.update(r.id) { it.copy(state = State.INGESTED, rejectedReason = null) }
+                        repo.deleteAudio(r.id)
                     }
                     is Ack.Rejected -> repo.update(r.id) { it.copy(state = State.REJECTED, rejectedReason = ack.reason) }
                 }
@@ -62,4 +71,6 @@ class CaptureSender(
         }
         return SendOutcome.DONE
     }
+
+    private companion object { val LOCK = Any() }
 }

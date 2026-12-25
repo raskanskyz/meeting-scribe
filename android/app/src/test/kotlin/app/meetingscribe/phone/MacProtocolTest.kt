@@ -10,8 +10,8 @@ import org.junit.Test
 
 /**
  * Intent: the phone speaks the protocol of the Mac's receiver (src/main/phone*.ts), not one of its own.
- * Both resources are copies of what the Mac makes: its pairing code from encodePairing, and the
- * description sample the Mac's own tests use (tests/fixtures/phone/meta.json).
+ * The description is compared with the Mac's own sample in the repository (tests/fixtures/phone/meta.json),
+ * read in place so a field the Mac adds fails here. The pairing code is the Mac's encodePairing output.
  */
 class MacProtocolTest {
     private fun resource(name: String) = javaClass.classLoader!!.getResource(name)!!.readText().trim()
@@ -26,15 +26,23 @@ class MacProtocolTest {
         assertEquals("dev-test-1", p.deviceId)
     }
 
-    @Test fun sendsTheDescriptionFieldsTheMacReads() {
-        val mac = JSONObject(resource("mac-meta-fixture.json"))
-        val phone = JSONObject(
-            Recording("cap-7f3a9c2e41b8", 1_766_563_212_000, State.WAITING, 9_000).uploadMetaJson("Pixel 8", "0.1.0"),
-        )
-        // title is optional on the Mac and the phone never knows one
-        val expected = mac.keys().asSequence().filter { it != "title" }.toSet()
-        assertEquals(expected, phone.keys().asSequence().toSet())
+    private fun phoneMeta(title: String?) = JSONObject(
+        Recording("cap-7f3a9c2e41b8", 1_766_563_212_000, State.WAITING, 9_000, title = title).uploadMetaJson("Pixel 8", "0.1.0"),
+    )
+
+    private fun keys(o: JSONObject) = o.keys().asSequence().toSet()
+
+    @Test fun sendsExactlyTheDescriptionFieldsTheMacReads() {
+        val mac = JSONObject(java.io.File("../../tests/fixtures/phone/meta.json").readText())
+        val phone = phoneMeta("Launch plan sync")
+        assertEquals(keys(mac), keys(phone))
+        assertEquals("Launch plan sync", phone.getString("title"))
         assertEquals(9.0, phone.getDouble("durationSec"), 0.0)
         assertEquals("Pixel 8", phone.getString("deviceModel"))
+    }
+
+    @Test fun leavesTheTitleOutWhenThePersonGaveNone() {
+        assertEquals(false, phoneMeta(null).has("title"))
+        assertEquals(false, phoneMeta("   ").has("title"))
     }
 }

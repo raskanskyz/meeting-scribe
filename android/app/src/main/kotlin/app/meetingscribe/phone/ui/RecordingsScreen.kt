@@ -35,7 +35,7 @@ fun RecordingsScreen(graph: Graph) {
     val paper = LocalPaper.current
     val recordings by graph.recordings.collectAsState()
     LaunchedEffect(Unit) { while (true) { graph.refresh(); delay(2_000) } }
-    val paired = graph.pairingStore.load() != null
+    val paired by graph.paired.collectAsState()
 
     if (recordings.isEmpty()) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {

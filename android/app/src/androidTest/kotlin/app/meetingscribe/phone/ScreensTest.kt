@@ -11,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.meetingscribe.phone.data.State
 import app.meetingscribe.phone.link.Pairing
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -49,6 +50,12 @@ class ScreensTest {
         // Rejected keeps its audio, so it can still be shared; an ingested one has none.
         rule.onNodeWithTag("share-$rejected").assertIsDisplayed()
         rule.onNodeWithTag("share-$ingested").assertDoesNotExist()
+    }
+
+    @Test fun a_title_typed_before_recording_is_kept_for_the_next_recording() {
+        rule.onNodeWithTag("title").performTextInput("Launch plan sync")
+        assertEquals("Launch plan sync", graph.nextTitle)
+        graph.nextTitle = ""
     }
 
     @Test fun pasting_the_code_pairs_and_unpair_forgets_it() {

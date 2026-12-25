@@ -9,8 +9,8 @@ needs no app store: it installs over USB.
   notification with the running time and Stop), so it keeps recording with the screen off.
 - Audio is 16 kHz mono Opus at 32 kbps in an Ogg file written by Android's own `MediaMuxer`
   (`MUXER_OUTPUT_OGG`, why the minimum is Android 10). The muxer puts each packet on its own
-  page, so a recording killed by Android or a dead battery is still readable up to its last
-  second (see "The Ogg file"). One page per 20 ms packet adds about 28% to the 32 kbps payload,
+  page, so a recording killed by Android or a dead battery is still readable to within two seconds
+  of the kill (see "The Ogg file"). One page per 20 ms packet adds about 28% to the 32 kbps payload,
   roughly 18 MB an hour.
 - A call or another app taking the microphone is recorded as a gap, not as lost time.
   A capture the app never closed is finished on the next launch.
@@ -65,8 +65,9 @@ certificate hashes to `fp`. The name in the certificate is not checked: the pin 
 
 `401` means the Mac does not know this phone. Sending again is safe: the same `captureId`
 ingests once. The decrypted meta holds `v`, `captureId`, `startedAt`, `durationSec`, `deviceModel`,
-`appVersion`, `sampleRate`, `codec`, `container`, `bitrate`, `gaps` and `interrupted` (true when the app
-was killed and the recording was finished on the next launch). It carries no title, place or account.
+`appVersion`, `sampleRate`, `codec`, `container`, `bitrate`, `gaps` `interrupted` (true when the app
+was killed and the recording was finished on the next launch) and `title` when the person typed one on the Record
+screen. It carries no place or account.
 `hello` also sends the phone's model in `X-Device-Name`. The Mac side is `src/main/phone*.ts`; this
 app follows it.
 
@@ -75,19 +76,18 @@ while the Mac is away. On a build that targets Android 17 the app asks for `ACCE
 
 ## The Ogg file
 
-The brief asked for proof that a killed recording stays readable, with a Kotlin Ogg writer as the
-fallback if the platform muxer failed. `RecorderPipelineTest` kills a recording process (SIGKILL, in a
-separate process of the debug build) 4 and 6 seconds in and decodes what is left with the platform's
-Opus decoder: the muxer's file decodes up to the kill, so no Kotlin writer is shipped. That was
-proven on an Android 14 (API 34) emulator; the same framework code runs on phones, but no physical
-phone was available. `OggScan` reads a file back (page by page, checking each CRC) to finish a
+The platform muxer is the only Ogg writer: a recording killed with SIGKILL stays readable, so no Kotlin
+writer ships. `RecorderPipelineTest` kills a recording process (a separate process of the debug build)
+about 6 seconds in and decodes what is left with the platform's Opus decoder; it must decode to within two
+seconds of what had been recorded at the kill. That was shown on an Android 14 (API 34) emulator; no
+physical phone was available. `OggScan` reads a file back page by page, checking each CRC, to finish a
 capture the app never closed; its unit tests use real muxer files, one cut by a kill.
 
 ## Tests
 
 ```bash
 cd android
-./gradlew testDebugUnitTest                # JVM: Ogg writer, recorder, age, pairing, TLS pinning, sender
+./gradlew testDebugUnitTest                # JVM: OggScan, recorder, age, pairing, TLS pinning, sender, the Mac's description format
 ./gradlew connectedDebugAndroidTest        # emulator or phone: MediaCodec pipeline, kill, service, screens, share
 node tools/mac-receiver.mjs --dir /tmp/mac --host 10.0.2.2 --port 47999   # the Mac's real receiver, for the journey test
 ```

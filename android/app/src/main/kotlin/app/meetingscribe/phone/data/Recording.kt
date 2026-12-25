@@ -25,6 +25,8 @@ data class Recording(
     val rejectedReason: String? = null,
     /** Finished by the next launch after the app was killed, not by Stop. */
     val interrupted: Boolean = false,
+    /** The optional name the person gave it; the Mac shows it in place of a date. */
+    val title: String? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -33,9 +35,9 @@ data class Recording(
         .put("durationMs", durationMs)
         .put("gaps", JSONArray(gaps.map { JSONObject().put("atMs", it.atMs).put("lengthMs", it.lengthMs).put("reason", it.reason) }))
         .put("interrupted", interrupted)
-        .apply { rejectedReason?.let { put("rejectedReason", it) } }
+        .apply { rejectedReason?.let { put("rejectedReason", it) }; title?.let { put("title", it) } }
 
-    /** The description the Mac reads next to the audio; field names are the Mac receiver's. It carries no title, location or account. */
+    /** The description the Mac reads next to the audio; field names are the Mac receiver's. It carries the title when there is one, and no location or account. */
     fun uploadMetaJson(deviceModel: String, appVersion: String): String = JSONObject()
         .put("v", 1)
         .put("captureId", id)
@@ -49,6 +51,7 @@ data class Recording(
         .put("bitrate", 32000)
         .put("gaps", toJson().getJSONArray("gaps"))
         .put("interrupted", interrupted)
+        .apply { title?.takeIf { it.isNotBlank() }?.let { put("title", it.trim()) } }
         .toString()
 
     companion object {
@@ -62,6 +65,7 @@ data class Recording(
             } ?: emptyList(),
             rejectedReason = o.optString("rejectedReason").ifEmpty { null },
             interrupted = o.optBoolean("interrupted"),
+            title = o.optString("title").ifEmpty { null },
         )
     }
 }

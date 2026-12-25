@@ -30,7 +30,9 @@ object SendScheduler {
 
     /**
      * Queues a send run; called on Stop, when Wi-Fi comes up and on every app open.
-     * A queued run that is waiting out a retry delay is replaced so these triggers go at once.
+     * A queued run that is waiting out a retry delay is replaced so these triggers go at once. Replacing also
+     * cancels a run in progress, but its blocking upload goes on; [CaptureSender] therefore runs one send at a time,
+     * so the replacement starts after it and sees what it finished.
      */
     fun enqueue(context: Context) {
         val request = OneTimeWorkRequestBuilder<SendWorker>()

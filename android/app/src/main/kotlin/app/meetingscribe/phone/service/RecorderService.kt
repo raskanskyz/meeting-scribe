@@ -52,6 +52,8 @@ class RecorderService : Service() {
 
         val recording = graph.repo.create(startedAt)
         activeId = recording.id
+        if (graph.nextTitle.isNotBlank()) graph.setTitle(recording.id, graph.nextTitle)
+        graph.nextTitle = ""
         _status.value = Status(recording.id, startedAt)
         val source = sourceFactory(this)
         val encoder = MediaCodecOpusEncoder(source.sampleRate)

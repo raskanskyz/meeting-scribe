@@ -35,6 +35,7 @@ class ServiceTest {
     @After fun tearDown() = graph.repo.list().forEach { graph.repo.delete(it.id) }
 
     @Test fun record_runs_as_a_microphone_foreground_service_with_a_wake_lock_and_stops_from_its_notification() {
+        graph.nextTitle = "Standup"
         RecorderService.start(ctx)
         val t0 = System.currentTimeMillis()
         while (RecorderService.status.value.recordingId == null && System.currentTimeMillis() - t0 < 5_000) Thread.sleep(50)
@@ -51,11 +52,15 @@ class ServiceTest {
         assertTrue("notification has no Stop action", mine.contains("Stop"))
         assertTrue("notification has no running clock: ${mine.take(2500)}", mine.contains("android.showChronometer=Boolean (true)"))
 
-        RecorderService.stop(ctx)
+        // Press Stop in the posted notification, the way a person does from the shade.
+        val posted = ctx.getSystemService(android.app.NotificationManager::class.java).activeNotifications
+            .single { it.packageName == ctx.packageName && it.notification.actions?.any { a -> a.title == "Stop" } == true }
+        posted.notification.actions.single { it.title == "Stop" }.actionIntent.send()
         val t1 = System.currentTimeMillis()
         while (RecorderService.status.value.recordingId != null && System.currentTimeMillis() - t1 < 10_000) Thread.sleep(50)
         val r = graph.repo.list().single()
         assertEquals(State.WAITING, r.state)
+        assertEquals("a title typed before Record goes on the recording", "Standup", r.title)
         assertTrue("recorded ${r.durationMs} ms", r.durationMs in 1_000..5_000)
         assertTrue(Support.shell("dumpsys power").lines().none { it.contains("meetingscribe:recording") && it.contains("PARTIAL_WAKE_LOCK") })
         val decoded = Support.decode(graph.repo.audio(r.id))

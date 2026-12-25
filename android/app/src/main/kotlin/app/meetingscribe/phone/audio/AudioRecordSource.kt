@@ -25,10 +25,14 @@ class AudioRecordSource(private val audioManager: AudioManager) : PcmSource {
         val minBuffer = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         // A second of headroom so a slow disk write never overruns the microphone's ring buffer.
         val r = AudioRecord(
-            MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION, sampleRate, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, sampleRate * 2),
         )
-        check(r.state == AudioRecord.STATE_INITIALIZED) { "microphone unavailable" }
+        if (r.state != AudioRecord.STATE_INITIALIZED) {
+            // CaptureRecorder retries start() while the microphone is lost; each failed attempt would leak a native recorder.
+            r.release()
+            error("microphone unavailable")
+        }
         val cb = object : AudioManager.AudioRecordingCallback() {
             override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
                 val mine = configs.firstOrNull { it.clientAudioSessionId == r.audioSessionId }

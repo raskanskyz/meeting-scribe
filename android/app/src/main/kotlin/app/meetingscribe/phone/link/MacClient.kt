@@ -26,7 +26,7 @@ class MacClient(private val pairing: Pairing, private val connectTimeoutMs: Int 
      * paired Mac itself refuses the token, which retrying cannot fix.
      */
     fun hello(address: String, timeoutMs: Int = connectTimeoutMs): Boolean = try {
-        open(address, "GET", "/v1/hello", timeoutMs).let { c ->
+        open(address, "GET", "/v1/hello", timeoutMs, readTimeoutMs = HELLO_READ_MS).let { c ->
             try {
                 when (c.responseCode) {
                     200 -> true
@@ -45,8 +45,11 @@ class MacClient(private val pairing: Pairing, private val connectTimeoutMs: Int 
     fun send(address: String, captureId: String, audioAge: File, metaAge: File): Ack {
         AgeEncryptor.requireEncrypted(audioAge)
         AgeEncryptor.requireEncrypted(metaAge)
-        put(address, "/v1/captures/$captureId/audio", audioAge)
-        val body = put(address, "/v1/captures/$captureId/meta", metaAge)
+        val audio = put(address, "/v1/captures/$captureId/audio", audioAge)
+        // A refused audio upload (too large, not age) is the Mac's final answer for this recording.
+        if (audio.code !in 200..299) return refusal(audio)
+        val meta = put(address, "/v1/captures/$captureId/meta", metaAge)
+        val body = meta.text
         val json = runCatching { JSONObject(body) }.getOrElse { throw IOException("The Mac sent an unreadable answer") }
         return when (json.optString("status")) {
             "ingested" -> Ack.Ingested
@@ -55,7 +58,16 @@ class MacClient(private val pairing: Pairing, private val connectTimeoutMs: Int 
         }
     }
 
-    private fun put(address: String, path: String, file: File): String {
+    private class Reply(val code: Int, val text: String)
+
+    private fun refusal(r: Reply): Ack {
+        val json = runCatching { JSONObject(r.text) }.getOrNull()
+        if (r.code !in REFUSED || json == null) throw IOException("The Mac answered ${r.code}")
+        val reason = json.optString("reason").ifEmpty { json.optString("error") }
+        return Ack.Rejected(reason.ifEmpty { "The Mac did not accept the recording" })
+    }
+
+    private fun put(address: String, path: String, file: File): Reply {
         val c = open(address, "PUT", path, connectTimeoutMs)
         try {
             c.doOutput = true
@@ -68,13 +80,14 @@ class MacClient(private val pairing: Pairing, private val connectTimeoutMs: Int 
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             // A rejection arrives as a 4xx with a JSON body; anything without one is a transport failure.
             if (code !in 200..299 && !text.trimStart().startsWith("{")) throw IOException("The Mac answered $code")
-            return text
+            return Reply(code, text)
         } finally {
             c.disconnect()
         }
     }
 
-    private fun open(address: String, method: String, path: String, timeoutMs: Int): HttpsURLConnection {
+    /** [readTimeoutMs] bounds the TLS handshake too, so a host that accepts the port and stalls cannot hold a scan. */
+    private fun open(address: String, method: String, path: String, timeoutMs: Int, readTimeoutMs: Int = this.readTimeoutMs): HttpsURLConnection {
         val host = if (address.contains(':')) "[$address]" else address
         val c = URL("https://$host:${pairing.port}$path").openConnection() as HttpsURLConnection
         c.sslSocketFactory = tls.socketFactory
@@ -85,5 +98,13 @@ class MacClient(private val pairing: Pairing, private val connectTimeoutMs: Int 
         c.setRequestProperty("Authorization", "Bearer ${pairing.token}")
         c.setRequestProperty("X-Device-Name", android.os.Build.MODEL ?: "Android phone")
         return c
+    }
+
+    private companion object {
+        /** Statuses the Mac uses for a final refusal; 429 and 5xx are worth trying again. */
+        val REFUSED = setOf(400, 413, 422)
+
+        /** A Mac answers hello in well under a second once connected; a host that stalls after accepting must not hold a scan for the 2-minute upload timeout. */
+        const val HELLO_READ_MS = 3_000
     }
 }

@@ -28,6 +28,10 @@ class ProbeRecorderService : Service() {
     private fun appRecord(wav: File, out: File) {
         val source = RealTime(WavPcmSource(wav))
         val encoder = MediaCodecOpusEncoder(source.sampleRate)
-        CaptureRecorder(source, encoder, OggFileSink(out, encoder)).run { false }
+        val recorder = CaptureRecorder(source, encoder, OggFileSink(out, encoder))
+        // What had been recorded when the process was killed, for the test to compare with what survived.
+        val progress = File(out.path + ".ms")
+        Thread { while (true) { progress.writeText(recorder.recordedMs.toString()); Thread.sleep(100) } }.apply { isDaemon = true }.start()
+        recorder.run { false }
     }
 }
