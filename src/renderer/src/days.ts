@@ -40,14 +40,17 @@ export function rowTime(d: Date, now = new Date()): string {
   return dayName(d, now);
 }
 
-/** When a recording began. Its folder is named for the UTC second it started;
- *  createdAt is written when it is saved, at the end. A folder named any other
- *  way falls back to the saved time less the recorded length. */
+/** When a recording began. Audio that came in from a phone or a file records
+ *  its own start time. Otherwise its folder is named for the UTC second it
+ *  started; createdAt is written when it is saved, at the end. A folder named
+ *  any other way falls back to the saved time less the recorded length. */
 export function startedAt(rec: {
   id: string;
   createdAt: string;
   durationSec: number;
+  startedAt?: string;
 }): Date {
+  if (rec.startedAt) return new Date(rec.startedAt);
   const m = /^(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)$/.exec(rec.id);
   if (m) return new Date(`${m[1]}T${m[2]}:${m[3]}:${m[4]}Z`);
   return new Date(new Date(rec.createdAt).getTime() - rec.durationSec * 1000);
@@ -55,12 +58,17 @@ export function startedAt(rec: {
 
 /** a meeting's eyebrow: "Today · 10:00 – 10:45 · 45 min" */
 export function meetingWhen(
-  rec: { id: string; createdAt: string; durationSec: number },
+  rec: { id: string; createdAt: string; durationSec: number; startedAt?: string },
   now = new Date(),
 ): string {
   const start = startedAt(rec);
   const from = hm(start);
-  const to = hm(new Date(rec.createdAt));
+  // createdAt is the end of a Mac recording but the start of ingested audio
+  const to = hm(
+    rec.startedAt
+      ? new Date(start.getTime() + rec.durationSec * 1000)
+      : new Date(rec.createdAt),
+  );
   const span = from === to ? from : `${from} – ${to}`;
   return `${dayName(start, now)} · ${span} · ${minutes(rec.durationSec)}`;
 }

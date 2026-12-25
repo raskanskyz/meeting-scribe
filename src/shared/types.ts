@@ -196,6 +196,13 @@ export interface CalendarResult {
   events: CalendarEvent[];
 }
 
+/** where a recording's audio was captured: absent or "mac" is this Mac's own
+ *  mic and call audio; the others entered through ingestAudio */
+export type RecordingSource = "mac" | "phone" | "import";
+
+/** the sources ingestAudio accepts - anything not captured on this Mac */
+export type IngestSource = Exclude<RecordingSource, "mac">;
+
 export interface RecordingMeta {
   id: string;
   title: string;
@@ -217,6 +224,25 @@ export interface RecordingMeta {
   audioDeletedAt?: string;
   /** a screen.webm video exists for this recording (computed, like hasTranscript) */
   hasScreen?: boolean;
+  /** absent = captured on this Mac */
+  source?: RecordingSource;
+  /** the phone that recorded it, when one did */
+  device?: string;
+  /** identifies one capture so the same one never becomes a second recording */
+  captureId?: string;
+  /** ISO (UTC) time the meeting's audio began; createdAt equals it for
+   *  ingested audio, so the list sorts by when the meeting happened */
+  startedAt?: string;
+}
+
+/** What ingesting one outside audio file did, for the window to report. */
+export interface IngestResult {
+  file: string;
+  /** the recording the file became (or already was) */
+  id?: string;
+  /** this capture had been ingested before; nothing new was created */
+  duplicate?: boolean;
+  error?: string;
 }
 
 /** Outcome of re-naming a saved meeting's speakers; `meta` is the updated sidecar meta */

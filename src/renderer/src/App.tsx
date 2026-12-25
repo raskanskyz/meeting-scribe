@@ -6,6 +6,7 @@ import {
   type AudioSetupStatus,
   type CalendarResult,
   type DownloadProgress,
+  type IngestResult,
   type RecordingMeta,
   type ScreenSource,
   type Settings,
@@ -549,6 +550,115 @@ export default function App() {
     [closeSheet],
   );
 
+  // Outside audio becomes a recording in main; the window opens the result
+  // and follows its transcription like one that just stopped.
+  const [importNote, setImportNote] = useState<{
+    error: boolean;
+    text: string;
+    /** still reading: nothing to dismiss yet */
+    busy?: boolean;
+  } | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const importing = useRef(false);
+  const recStatus = useRef(recorder.status);
+  recStatus.current = recorder.status;
+
+  const importPaths = useCallback(
+    async (paths: string[]) => {
+      if (!paths.length || importing.current) return;
+      if (recStatus.current !== "idle") {
+        setImportNote({
+          error: true,
+          text: "Stop the recording before importing audio.",
+        });
+        return;
+      }
+      importing.current = true;
+      setImportNote({
+        error: false,
+        busy: true,
+        text:
+          paths.length === 1
+            ? "Reading the audio file…"
+            : `Reading ${paths.length} audio files…`,
+      });
+      let results: IngestResult[];
+      try {
+        results = await api.importAudio(paths);
+      } finally {
+        importing.current = false;
+      }
+      const name = (r: IngestResult) => r.file.split(/[\\/]/).pop() ?? r.file;
+      const failed = results.filter((r) => r.error);
+      const again = results.filter((r) => r.id && r.duplicate);
+      const made = results.filter((r) => r.id && !r.duplicate);
+      for (const r of made)
+        noteProgress({ recordingId: r.id!, phase: "loading" }, true);
+      await refreshRecs();
+      const last = [...made, ...again].pop();
+      if (last?.id) {
+        setOpenId(last.id);
+        setPage("meeting");
+      }
+      const lines = [
+        ...failed.map((r) => `Could not import ${name(r)}: ${r.error}`),
+        ...(again.length
+          ? [
+              again.length === 1
+                ? `${name(again[0])} was already imported; its recording is open.`
+                : `${again.length} files were already imported.`,
+            ]
+          : []),
+      ];
+      setImportNote(
+        lines.length ? { error: failed.length > 0, text: lines.join(" ") } : null,
+      );
+    },
+    [noteProgress, refreshRecs],
+  );
+
+  const importFiles = useCallback(async () => {
+    const paths = await api.pickAudio();
+    await importPaths(paths);
+  }, [importPaths]);
+
+  // A file dropped anywhere on the window. Without preventDefault on dragover
+  // and drop, Electron navigates the window to the dropped file.
+  const dropReady = useRef(false);
+  dropReady.current = !!settings?.onboardedAt;
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) =>
+      !!e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (dropReady.current) setDropping(true);
+    };
+    const leave = (e: DragEvent) => {
+      if (e.relatedTarget === null) setDropping(false);
+    };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDropping(false);
+      if (!dropReady.current) return;
+      const paths = [...(e.dataTransfer?.files ?? [])]
+        .map((f) => api.pathForFile(f))
+        .filter(Boolean);
+      void importPaths(paths);
+    };
+    window.addEventListener("dragenter", over);
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragenter", over);
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, [importPaths]);
+
   // tray menu + app menu (⌘R sends 'toggle')
   useEffect(
     () =>
@@ -576,6 +686,7 @@ export default function App() {
         "4": () => setSheet("models"),
         "5": () => setSheet("recording"),
         ",": () => setSheet("recording"),
+        o: () => void importFiles(),
       };
       const run = go[e.key];
       if (!run) return;
@@ -584,7 +695,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onboarded]);
+  }, [onboarded, importFiles]);
 
   const mergeMeta = useCallback((meta: RecordingMeta) => {
     setRecs(
@@ -676,6 +787,7 @@ export default function App() {
         onRefreshCalendar={refreshCalendar}
         live={live}
         onNewRecording={requestStart}
+        onImport={() => void importFiles()}
         onShowRecording={() => setPage("recording")}
         onRecordEvent={(eventTitle, people) => {
           setTitle(eventTitle);
@@ -699,6 +811,23 @@ export default function App() {
       />
 
       <main className="main">
+        {importNote && (
+          <div
+            className={importNote.error ? "import-note error" : "import-note"}
+            role={importNote.error ? "alert" : "status"}
+          >
+            <span>{importNote.text}</span>
+            {!importNote.busy && (
+              <button
+                className="link"
+                onClick={() => setImportNote(null)}
+                aria-label="Dismiss"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
         <div className="page" hidden={!onRecordingPage}>
           <RecordView
             settings={settings}
@@ -753,6 +882,12 @@ export default function App() {
           />
         )}
       </main>
+
+      {dropping && (
+        <div className="drop-veil" aria-hidden="true">
+          <p>Drop audio to import it as a recording</p>
+        </div>
+      )}
 
       {sheet && (
         <SettingsSheet

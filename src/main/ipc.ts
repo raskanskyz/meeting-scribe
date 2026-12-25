@@ -19,7 +19,8 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { diarizeSidecar, runSidecar } from "./sidecar";
-import { fetchUpcoming } from "./calendar";
+import { fetchAt, fetchUpcoming } from "./calendar";
+import { ingestAudio } from "./ingest";
 import {
   ensureMultiOutput,
   getOutputVolume,
@@ -49,6 +50,7 @@ import { DIARIZE_MODEL, modelEngine } from "../shared/types";
 import type { TranscriptMatch } from "../shared/search";
 import type {
   FileTrack,
+  IngestResult,
   LintResult,
   MeetingSummary,
   ProviderTestResult,
@@ -127,6 +129,19 @@ const sidecarEnv = (s: Settings): Record<string, string> =>
 
 const sanitizeSpeakers = (list: SpeakerRecord[]): SpeakerInfo[] =>
   list.map(({ cluster, name, matched }) => ({ cluster, name, matched }));
+
+/** Audio this Mac did not capture (a phone, a dropped file) is not the owner's
+ *  own mic: speech no voiceprint names must stay a numbered speaker. */
+function roomMicArgs(recDir: string): string[] {
+  try {
+    const meta: RecordingMeta = JSON.parse(
+      fs.readFileSync(path.join(recDir, "meta.json"), "utf8"),
+    );
+    return meta.source && meta.source !== "mac" ? ["--room-mic"] : [];
+  } catch {
+    return [];
+  }
+}
 
 const OFFLINE_ON =
   "Offline mode is on (Settings) - AI polish and summaries are disabled.";
@@ -261,6 +276,30 @@ async function pruneAudio(dir: string): Promise<boolean> {
   meta.audioDeletedAt = new Date().toISOString();
   await fsp.writeFile(metaPath, JSON.stringify(meta, null, 2));
   return true;
+}
+
+/** Have the sidecar write `dest` (Opus in WebM) from any audio file. */
+async function normalizeAudio(
+  src: string,
+  dest: string,
+): Promise<{ durationSec: number }> {
+  let durationSec = 0;
+  let error: string | undefined;
+  const { promise } = runSidecar(
+    ["normalize", "--in", src, "--out", dest],
+    (ev) => {
+      if (ev.type === "normalized") durationSec = Number(ev.durationSec);
+      if (ev.type === "error") error = String(ev.message);
+    },
+    sidecarEnv(loadSettings()),
+  );
+  const code = await promise;
+  if (code !== 0 || error)
+    throw new Error(
+      error?.replace(/^ValueError: /, "") ??
+        `reading the audio exited with code ${code}`,
+    );
+  return { durationSec };
 }
 
 export function loadSettings(): Settings {
@@ -505,6 +544,7 @@ export function registerIpc(win: BrowserWindow): void {
       args.push("--match-threshold", String(s.matchThreshold));
       if (s.ownerName) args.push("--owner", s.ownerName);
     }
+    args.push(...roomMicArgs(recDir));
     const { promise } = runSidecar(
       args,
       (ev) => {
@@ -524,6 +564,47 @@ export function registerIpc(win: BrowserWindow): void {
     if (code === 0) await aiPost(id, recDir);
     return code;
   }
+
+  ipcMain.handle("audio:pick", async (): Promise<string[]> => {
+    const picked = await dialog.showOpenDialog(win, {
+      title: "Import audio",
+      properties: ["openFile", "multiSelections"],
+      filters: [
+        {
+          name: "Audio",
+          extensions: ["ogg", "opus", "webm", "m4a", "mp3", "wav", "flac", "aac", "mp4"],
+        },
+        { name: "All files", extensions: ["*"] },
+      ],
+    });
+    return picked.canceled ? [] : picked.filePaths;
+  });
+
+  // Outside audio becomes a recording only through ingestAudio, whether the
+  // paths came from the picker or from a drop on the window.
+  ipcMain.handle(
+    "audio:import",
+    async (_e, paths: string[]): Promise<IngestResult[]> => {
+      const out: IngestResult[] = [];
+      for (const file of paths) {
+        try {
+          const r = await ingestAudio(
+            { file, source: "import" },
+            {
+              recordingsDir: loadSettings().recordingsDir,
+              normalize: normalizeAudio,
+              eventsAt: fetchAt,
+              transcribe: (id) => void runTranscription(id),
+            },
+          );
+          out.push({ file, id: r.id, duplicate: r.duplicate });
+        } catch (e) {
+          out.push({ file, error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      return out;
+    },
+  );
 
   ipcMain.handle("settings:get", () => loadSettings());
   ipcMain.handle("voiceprints:names", async () =>
@@ -1024,6 +1105,7 @@ export function registerIpc(win: BrowserWindow): void {
         String(s.matchThreshold),
       ];
       if (s.ownerName) args.push("--owner", s.ownerName);
+      args.push(...roomMicArgs(dir));
       let error: string | undefined;
       let changed = false;
       const { promise } = runSidecar(

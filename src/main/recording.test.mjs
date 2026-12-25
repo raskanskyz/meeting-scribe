@@ -126,3 +126,23 @@ test("old settings fields and live preview files do not prevent loading recordin
   assert.equal(recordings[0].title, "Old meeting");
   assert.equal(fs.readFileSync(path.join(dir, "live.json"), "utf8"), "legacy preview");
 });
+
+// Source: task "Import outside audio as a Meeting Scribe recording" - audio the
+// Mac did not capture must never label unmatched mic speech with the owner's
+// name, while naming by voice (MES-24) stays on for it.
+for (const [source, flagged] of [["phone", true], ["import", true], ["mac", false], [undefined, false]]) {
+  test(`transcribing a recording whose source is ${source ?? "absent"} ${flagged ? "marks" : "does not mark"} its mic as a room mic`, async (t) => {
+    const app = recordingApp(t, "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx");
+    const id = "2026-12-25T08-30-00";
+    const dir = path.join(app.recordingsDir, id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "mic.webm"), "audio");
+    fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({
+      id, title: "Meeting", createdAt: "2026-12-25T08:30:00.000Z", durationSec: 60,
+      tracks: ["mic"], ...(source ? { source } : {}),
+    }));
+    void app.invoke("transcribe:start", id);
+    assert.equal(app.calls[0].includes("--room-mic"), flagged);
+    app.complete(0);
+  });
+}

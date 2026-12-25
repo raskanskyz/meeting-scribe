@@ -10,7 +10,9 @@ import {
 import { flushSync } from "react-dom";
 import {
   ChevronDown,
+  FileAudio,
   MoreHorizontal,
+  Smartphone,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -88,6 +90,8 @@ interface Props {
   /** a recording exists (running, paused or saving) */
   live: boolean;
   onNewRecording: () => void;
+  /** pick audio files to turn into recordings (⌘O) */
+  onImport: () => void;
   onShowRecording: () => void;
   onRecordEvent: (title: string, invitees: string[]) => void;
   /** fills the recording page from a calendar event without starting */
@@ -167,6 +171,7 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     onRefreshCalendar,
     live,
     onNewRecording,
+    onImport,
     onShowRecording,
     onRecordEvent,
     onPrepareEvent,
@@ -531,6 +536,19 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
             </div>
           )}
         </div>
+        <button
+          className="side-import"
+          onClick={onImport}
+          disabled={live}
+          title={
+            live
+              ? "Stop the recording first"
+              : "Turn an audio file into a recording (⌘O)"
+          }
+        >
+          <FileAudio size={14} aria-hidden="true" /> Import audio
+          <kbd>⌘O</kbd>
+        </button>
 
         <div className="modes" role="group" aria-label="Show">
           <button
@@ -865,6 +883,18 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                   )}
                   <small className="mrow-meta">
                     {rowTime(start)} · {minutes(r.durationSec)}
+                    {r.source === "phone" && (
+                      <span className="mrow-src" title="Recorded on a phone">
+                        {" · "}
+                        <Smartphone size={11} aria-hidden="true" /> Phone
+                      </span>
+                    )}
+                    {r.source === "import" && (
+                      <span className="mrow-src" title="Imported from a file">
+                        {" · "}
+                        <FileAudio size={11} aria-hidden="true" /> File
+                      </span>
+                    )}
                     {(names.length > 0 || count) && (
                       <span title={r.invitees?.join(", ")}>
                         {" · "}

@@ -16,6 +16,10 @@ Commands:
              [--diarize-cache <dir>] [--voiceprints <path>] [--match-threshold <0-1>]
   reidentify --dir <recording-dir> [--voiceprints <path>] [--match-threshold <0-1>]
              [--owner <name>]   re-name speakers from speakers.json; no audio
+  normalize  --in <audio-file> --out <dir>/mic.webm
+             outside audio -> the recording folder's Opus track; prints {type:"normalized"}
+The transcribe and reidentify commands take [--room-mic] for audio the owner's Mac
+did not capture: speech no voiceprint names gets a numbered speaker, never --owner.
 """
 import argparse
 import difflib
@@ -71,6 +75,86 @@ def emit(**kw):
     with _emit_lock:
         sys.stdout.write(line)
         sys.stdout.flush()
+
+
+def cmd_normalize(src: str, dest: str):
+    """Write `dest` (a WebM holding one Opus track) from any audio PyAV decodes.
+
+    Ogg or WebM Opus is remuxed packet by packet with no re-encoding, so a phone's
+    file costs no quality and no time. Anything else is decoded and encoded to
+    Opus mono at 32 kbps - no ffmpeg binary, PyAV carries libopus. The file is
+    written under a temporary name and renamed, so a crash never leaves a
+    half-written mic.webm that open_tracks would treat as a recording.
+
+    A file cut off mid-way (a phone killed while recording) keeps everything
+    before the cut: both paths stop at the first read error instead of failing."""
+    import av
+
+    out_path = Path(dest)
+    part = out_path.with_name(out_path.name + ".part")
+    try:
+        inp = av.open(src)
+    except Exception as e:
+        raise ValueError(f"not an audio file Meeting Scribe can read ({type(e).__name__})") from e
+    try:
+        if not inp.streams.audio:
+            raise ValueError("the file has no audio track")
+        ist = inp.streams.audio[0]
+        opus = ist.codec_context.name == "opus"
+        container = set(inp.format.name.split(","))
+        remux = opus and bool(container & {"ogg", "webm", "matroska"})
+        out = av.open(str(part), "w", format="webm")
+        try:
+            seconds = _remux_opus(inp, ist, out) if remux else _encode_opus(inp, ist, out)
+        finally:
+            out.close()
+    finally:
+        inp.close()
+    if seconds <= 0:
+        part.unlink(missing_ok=True)
+        raise ValueError("the file holds no audio that could be read")
+    os.replace(part, out_path)
+    emit(type="normalized", durationSec=round(seconds, 3), remuxed=remux)
+
+
+def _remux_opus(inp, ist, out) -> float:
+    import av
+
+    ost = out.add_stream_from_template(ist)
+    end = 0.0
+    try:
+        for pkt in inp.demux(ist):
+            if pkt.dts is None:  # the demuxer's flush packet
+                continue
+            pkt.stream = ost
+            out.mux(pkt)
+            if pkt.duration is not None and pkt.pts is not None:
+                end = max(end, float((pkt.pts + pkt.duration) * pkt.time_base))
+    except av.error.FFmpegError as e:
+        emit(type="log", message=f"normalize: input ends early ({type(e).__name__}); kept what was read")
+    return end
+
+
+def _encode_opus(inp, ist, out) -> float:
+    import av
+
+    rate = 48000
+    ost = out.add_stream("libopus", rate=rate, layout="mono")
+    ost.bit_rate = 32000
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=rate)
+    samples = 0
+    try:
+        for frame in inp.decode(ist):
+            for r in resampler.resample(frame):
+                samples += r.samples
+                out.mux(ost.encode(r))
+    except av.error.FFmpegError as e:
+        emit(type="log", message=f"normalize: input ends early ({type(e).__name__}); kept what was read")
+    for r in resampler.resample(None):
+        samples += r.samples
+        out.mux(ost.encode(r))
+    out.mux(ost.encode(None))
+    return samples / rate
 
 
 def cmd_download(repo: str, dest: str):
@@ -702,9 +786,12 @@ SYSTEM_FALLBACK = "Speaker 900"
 MIC_FALLBACK = "Speaker 901"
 
 
-def open_tracks(rec_dir: str, owner=None):
+def open_tracks(rec_dir: str, owner=None, room_mic=False):
+    """room_mic: the mic audio is not the owner's own mic (a phone, a shared file),
+    so speech no voiceprint names must not fall back to the owner's name."""
     tracks = {}
-    for track, speaker in (("mic", owner or MIC_FALLBACK), ("system", SYSTEM_FALLBACK)):
+    mic_label = MIC_FALLBACK if room_mic else owner or MIC_FALLBACK
+    for track, speaker in (("mic", mic_label), ("system", SYSTEM_FALLBACK)):
         p = Path(rec_dir) / f"{track}.webm"
         if p.exists() and p.stat().st_size > 0:
             tracks[track] = (p, speaker)
@@ -712,7 +799,7 @@ def open_tracks(rec_dir: str, owner=None):
 
 
 def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
-             match_threshold, diar_job=None, asr=None, owner=None):
+             match_threshold, diar_job=None, asr=None, owner=None, room_mic=False):
     """Diarize, suppress bleed, name speakers and write the transcript files.
 
     asr: {"engine": ..., "model": ...} recorded in meta.json so a stored
@@ -785,7 +872,8 @@ def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
                     by_track["mic"], mic_names, mic_chips = mic_speakers(
                         tracks["mic"][0], by_track["mic"], by_track["system"],
                         dict(zip(labels, embeddings)), diarize_cache, voiceprints,
-                        match_threshold, allowed, len(speakers_out), owner)
+                        match_threshold, allowed, len(speakers_out),
+                        None if room_mic else owner)
                     cluster_names.update(mic_names)
                     speakers_out += mic_chips
                 except Exception as e:
@@ -867,7 +955,7 @@ def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
 
 
 def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MATCH_THRESHOLD,
-               owner: str | None = None) -> dict:
+               owner: str | None = None, room_mic: bool = False) -> dict:
     """Re-run speaker naming for a saved recording from the embeddings in speakers.json.
 
     Uses today's voiceprints and owner setting, and the meeting's invitees plus the
@@ -920,7 +1008,7 @@ def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MA
                     and c["name"] not in ("Me", "Them"):
                 name, matched = c["name"], True
             new_name[c["cluster"]] = (name, matched)
-        if want_mic and owner:
+        if want_mic and owner and not room_mic:
             names = {new_name[c["cluster"]][0].casefold() for c in group}
             unnamed = [c["cluster"] for c in group if not new_name[c["cluster"]][1]]
             if group and owner.casefold() not in names and unnamed:
@@ -932,7 +1020,7 @@ def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MA
     for seg, chip in zip(segs, keyed):
         if chip is not None and chip["cluster"] in new_name:
             ident.append(("chip", chip["cluster"]))
-        elif owner and (seg.get("cluster") == "mic" or seg["speaker"] == "Me"):
+        elif owner and not room_mic and (seg.get("cluster") == "mic" or seg["speaker"] == "Me"):
             ident.append(("name", owner))
         else:
             ident.append(("raw", seg["speaker"]))
@@ -972,13 +1060,14 @@ def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MA
 
 def cmd_transcribe(rec_dir: str, model_dir: str, language: str, engine: str = "faster-whisper",
                    diarize_cache: str | None = None, voiceprints_path: str | None = None,
-                   match_threshold: float = MATCH_THRESHOLD, owner: str | None = None):
+                   match_threshold: float = MATCH_THRESHOLD, owner: str | None = None,
+                   room_mic: bool = False):
     marker = "weights.safetensors" if engine == "mlx" else "model.bin"
     if not (Path(model_dir) / marker).exists():
         emit(type="error", message=f"model not downloaded: {model_dir}")
         sys.exit(2)
 
-    tracks = open_tracks(rec_dir, owner)
+    tracks = open_tracks(rec_dir, owner, room_mic)
     if not tracks:
         emit(type="error", message="no audio tracks found")
         sys.exit(2)
@@ -1011,7 +1100,7 @@ def cmd_transcribe(rec_dir: str, model_dir: str, language: str, engine: str = "f
         }
 
     finalize(rec_dir, by_track, tracks, diarize_cache, voiceprints_path, match_threshold,
-             diar_job, asr=asr_info(engine, model_dir), owner=owner)
+             diar_job, asr=asr_info(engine, model_dir), owner=owner, room_mic=room_mic)
 
 
 def asr_info(engine: str, model_dir: str) -> dict:
@@ -1037,24 +1126,33 @@ def main():
     t.add_argument("--voiceprints", default=None)
     t.add_argument("--match-threshold", type=float, default=MATCH_THRESHOLD)
     t.add_argument("--owner", default=None)
+    t.add_argument("--room-mic", action="store_true")
+
+    n = sub.add_parser("normalize")
+    n.add_argument("--in", dest="src", required=True)
+    n.add_argument("--out", required=True)
 
     r = sub.add_parser("reidentify")
     r.add_argument("--dir", required=True)
     r.add_argument("--voiceprints", default=None)
     r.add_argument("--match-threshold", type=float, default=MATCH_THRESHOLD)
     r.add_argument("--owner", default=None)
+    r.add_argument("--room-mic", action="store_true")
 
     args = ap.parse_args()
     try:
         if args.cmd == "reidentify":
             emit(type="reidentified", **reidentify(
-                args.dir, args.voiceprints, args.match_threshold, args.owner))
+                args.dir, args.voiceprints, args.match_threshold, args.owner,
+                args.room_mic))
+        elif args.cmd == "normalize":
+            cmd_normalize(args.src, args.out)
         elif args.cmd == "download":
             cmd_download(args.repo, args.dest)
         else:
             cmd_transcribe(args.dir, args.model_dir, args.language, args.engine,
                            args.diarize_cache, args.voiceprints, args.match_threshold,
-                           args.owner or None)
+                           args.owner or None, args.room_mic)
     except Exception as e:  # surface any failure as a JSON event
         emit(type="error", message=f"{type(e).__name__}: {e}")
         sys.exit(1)

@@ -555,6 +555,25 @@ mark {
   border-left: 1px solid color-mix(in srgb, var(--onacc) 35%, transparent);
   border-radius: 0 var(--r) var(--r) 0;
 }
+.side-import {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 28px;
+  padding: 0 11px;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--ln);
+  color: var(--dm);
+  font-size: 12.5px;
+  -webkit-app-region: no-drag;
+}
+.side-import:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tx) 4%, transparent);
+  color: var(--tx);
+}
+.side-import kbd {
+  margin-left: auto;
+}
 .pop {
   position: absolute;
   top: 38px;
@@ -768,6 +787,9 @@ mark {
 .mrow-none {
   color: var(--ft);
 }
+.mrow-src svg {
+  vertical-align: -1px;
+}
 .mrow-snip {
   color: var(--dm);
   font: italic 12.5px/1.35 var(--serif);
@@ -857,6 +879,7 @@ mark {
 }
 
 .main {
+  position: relative;
   grid-row: 2;
   display: flex;
   flex-direction: column;
@@ -2061,4 +2084,46 @@ input.title-input:focus-visible,
   .recbar-dot {
     animation: none;
   }
+}
+
+.import-note {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(640px, calc(100% - 48px));
+  padding: 8px 14px;
+  border-radius: var(--r);
+  background: var(--pn2);
+  box-shadow:
+    inset 0 0 0 1px var(--ln),
+    0 6px 18px var(--shade);
+  color: var(--tx);
+  font-size: 13px;
+  transform: translateX(-50%);
+}
+.import-note.error {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--rec) 50%, var(--ln)),
+    0 6px 18px var(--shade);
+}
+.drop-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  pointer-events: none;
+}
+.drop-veil p {
+  margin: 0;
+  padding: 28px 40px;
+  border: 2px dashed var(--acc);
+  border-radius: 10px;
+  background: var(--pn2);
+  font: 600 18px var(--serif);
 }

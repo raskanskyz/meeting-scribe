@@ -93,6 +93,15 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   time; opening a line shows it in the transcript and moves the player there.
   It reads the transcripts on your Mac, so it works in offline mode and
   follows meetings as they are transcribed, renamed, polished or deleted.
+- **Import audio** - turn an audio file into a normal recording: choose
+  **Import audio** (⌘O) or drop a file on the window. Ogg or WebM Opus (what a
+  phone recorder writes) is copied into the recording with no re-encoding; m4a, mp3,
+  wav, flac and other formats are encoded to Opus mono at 32 kbps. The recording
+  starts when the file's audio started (a `MeetingScribe_<YYYY-MM-DDTHH-MM-SS>.ogg`
+  name, else its modified time less its length), takes the title and invitees of the
+  calendar event running then, and is transcribed like one that just stopped. Speech
+  that no voiceprint names is a numbered speaker, never your name. Dropping the same
+  file again opens the existing recording.
 - **Light and dark** - follows macOS by default; pick one under Settings →
   Appearance.
 - **Menu-bar app** - start/stop from the tray or ⌘R; the window can be closed
@@ -153,14 +162,15 @@ Each recording is a folder in the recordings directory (Settings → Storage):
 
 ```
 2026-07-28T10-30-00/
-  mic.webm            # you
+  mic.webm            # you (or the imported audio, as Opus)
   system.webm         # them (system-audio tap)
   screen.webm         # optional screen video (with mixed audio)
   transcript.json/.md # final transcript (post-diarization, post-polish)
   transcript.raw.json # untouched ASR output, kept before the first polish
   speakers.json       # diarization clusters + voiceprint matches
   summary.json        # Claude summary, with the time each ticked action item was ticked off
-  meta.json           # title, duration, attendees, timestamps
+  meta.json           # title, duration, attendees, timestamps; imported audio adds
+                      # source (phone|import), device, captureId, startedAt
 ```
 
 ## Troubleshooting

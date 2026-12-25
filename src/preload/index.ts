@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   AudioSetupStatus,
   CalendarResult,
@@ -8,6 +8,7 @@ import type {
   DownloadProgress,
   FileTrack,
   HfValidation,
+  IngestResult,
   LintResult,
   MeetingSummary,
   RecordingMeta,
@@ -119,6 +120,13 @@ const api = {
     return () => ipcRenderer.removeListener("tray:command", fn);
   },
 
+  /** the audio files the person picks in the system dialog; [] when cancelled */
+  pickAudio: (): Promise<string[]> => ipcRenderer.invoke("audio:pick"),
+  /** turn outside audio files into recordings, one result per file */
+  importAudio: (paths: string[]): Promise<IngestResult[]> =>
+    ipcRenderer.invoke("audio:import", paths),
+  /** the path of a file dropped on the window (File.path is gone from Electron) */
+  pathForFile: (file: File): string => webUtils.getPathForFile(file),
   listRecordings: (): Promise<RecordingMeta[]> =>
     ipcRenderer.invoke("recordings:list"),
   deleteRecording: (id: string): Promise<void> =>
