@@ -357,14 +357,13 @@ export default function SettingsSheet({
                   <span>Transcribe during the call</span>
                 </label>
                 <p className="hint">
-                  While you record, this Mac transcribes each stretch of speech
-                  as it ends, so processing after you stop is shorter - about 3
-                  minutes less for a 30-minute call. It uses the Mac's GPU for
-                  roughly a tenth of the call, waits while the Mac is hot or in
-                  Low Power Mode, and changes nothing in the recording. Off
+                  This Mac transcribes each stretch of speech as it ends, so
+                  processing after you stop is about 3 minutes shorter for a
+                  30-minute call. It uses the GPU for about a tenth of the
+                  call and waits while the Mac is hot or in Low Power Mode. Off
                   means the Mac only records until you stop. Not used in
-                  offline mode, or with a model that runs on the CPU. Applies to
-                  the next recording.
+                  offline mode or with a CPU model. Applies to the next
+                  recording.
                 </p>
               </div>
             </>

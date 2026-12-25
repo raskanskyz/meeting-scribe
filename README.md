@@ -53,8 +53,15 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   sound mixed in, playable from the meeting page.
 - **Batch transcription** - as soon as recording stops, the full tracks are
   transcribed with whole-file context (faster-whisper on CPU or mlx-whisper on
-  GPU). Hallucination gating filters silence-decoded filler. During the meeting,
-  the app only records; transcription does not use the GPU until you stop.
+  GPU). Hallucination gating filters silence-decoded filler.
+- **Transcribing during the call** - with an MLX model, a sidecar
+  (`python/live.py`) transcribes each stretch of speech as it ends, writing it to
+  `live.jsonl` in the recording folder, and the step after Stop reuses that text
+  instead of transcribing the stretch again (about 3 minutes less for a
+  30-minute call). It uses the GPU for roughly a tenth of the call, waits while
+  the Mac is hot or in Low Power Mode, never writes to the recording files, and
+  is off in offline mode, for CPU-engine models and when Settings → Recording →
+  _Transcribe during the call_ is off; then the app only records until you stop.
 - **Speaker identification** - NVIDIA Nemotron 3 Diarization (CoreML, via a
   FluidAudio Swift sidecar) splits the meeting track into up to 8 speakers;
   a voiceprint registry (pyannote embeddings) auto-names people it has heard
@@ -166,6 +173,7 @@ npm run package:share  # zip with DMG + INSTALL.txt for sharing with peers (unsi
 ```bash
 node tests/download.test.ts          # likewise ask.test.ts, days.test.ts, media.test.ts, openActions.test.ts, places.test.ts, screenCapture.test.ts, speakerLabel.test.ts, steps.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
 uv run --with numpy python tests/test_mic_speakers.py   # likewise test_mlx_vad.py
+uv run tests/test_live_follow.py   # transcribing during the call; decodes a real recording, no model needed
 ```
 
 ## How it works
@@ -192,6 +200,7 @@ Each recording is a folder in the recordings directory (Settings → Storage):
   mic.webm            # you (or the imported audio, as Opus)
   system.webm         # them (system-audio tap)
   screen.webm         # optional screen video (with mixed audio)
+  live.jsonl          # text made during the call; only until the transcript is written
   transcript.json/.md # final transcript (post-diarization, post-polish)
   transcript.raw.json # untouched ASR output, kept before the first polish
   speakers.json       # diarization clusters + voiceprint matches
