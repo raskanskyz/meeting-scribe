@@ -71,8 +71,8 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   in Settings → Privacy or in the setup wizard. See [Privacy](#privacy).
 - **Calendar aware** - a Swift EventKit sidecar lists upcoming meetings above
   the meeting list, each with a Record button that starts a recording with the
-  title and invitees filled in, and notifies you two minutes before a meeting
-  starts.
+  title and invitees filled in and a Prepare link that fills them in without
+  starting, and notifies you two minutes before a meeting starts.
 - **One page per meeting** - summary, speaker timeline and transcript on one
   page, with the player (1×, 1.5× or 2×) always in view. After a recording
   stops, the page shows four steps as they run: Transcribe, Name speakers,
@@ -113,7 +113,7 @@ npm run package:share  # zip with DMG + INSTALL.txt for sharing with peers (unsi
 `npm test` does not run the tests under `tests/`. Run those separately:
 
 ```bash
-node tests/download.test.ts          # likewise days.test.ts, media.test.ts, steps.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
+node tests/download.test.ts          # likewise days.test.ts, media.test.ts, places.test.ts, speakerLabel.test.ts, steps.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
 uv run --with numpy python tests/test_mic_speakers.py   # likewise test_mlx_vad.py
 ```
 
