@@ -148,7 +148,9 @@ export default function App() {
   const activeAi = useRef<Set<string>>(new Set());
 
   // the question asked of each meeting and its answer live here for the same
-  // reason, and only here: they are gone when the window closes
+  // reason, and only here: never written to disk, they last until the app
+  // quits or another recordings folder is opened (closing the window only
+  // hides it)
   const [asks, setAsks] = useState<Record<string, AskState | undefined>>({});
   const asking = useRef<Set<string>>(new Set());
 
