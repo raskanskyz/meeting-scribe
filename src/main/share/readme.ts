@@ -16,6 +16,7 @@ Shared meeting notes written by Meeting Scribe. Each meeting is published as pla
 digests/<yyyy>/<mm>/<date>_<hhmm>_<slug>_<key>.<writer>.md
 meetings/<yyyy>/<mm>/<date>_<hhmm>_<slug>_<key>.<writer>/
     meta.json  transcript.md  transcript.json  speakers.json  summary.json
+    [mic.webm  system.webm]   audio, only when the store's "Also share audio" switch is on
 changes/<yyyy-mm-dd>/<time>.<writer>.<capture>.json   one marker per publish or retract
 members/<writer>.json                                 who a writer id is
 \`\`\`

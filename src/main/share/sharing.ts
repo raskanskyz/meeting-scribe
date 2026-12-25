@@ -86,6 +86,8 @@ export function createSharing(env: SharingEnv): Sharing {
   }
 
   const writer = () => cfg().memberId;
+  /** edits not yet in the library: meetings whose last publish failed or was held back */
+  const pending = new Set<string>();
   const metaPath = (dir: string) => path.join(dir, "meta.json");
   async function readMeta(dir: string): Promise<RecordingMeta | null> {
     try {
@@ -98,6 +100,15 @@ export function createSharing(env: SharingEnv): Sharing {
     const tmp = `${metaPath(dir)}.tmp`;
     await fsp.writeFile(tmp, JSON.stringify(meta, null, 2));
     await fsp.rename(tmp, metaPath(dir));
+  }
+
+  /** changes the sharing fields of the meta.json as it is now, never one read earlier */
+  async function patchMeta(dir: string, fn: (m: RecordingMeta) => void): Promise<RecordingMeta | null> {
+    const m = await readMeta(dir);
+    if (!m) return null;
+    fn(m);
+    await writeMeta(dir, m);
+    return m;
   }
 
   async function ensureMember(): Promise<{ writer: string; name: string }> {
@@ -167,17 +178,18 @@ export function createSharing(env: SharingEnv): Sharing {
       env.changed();
       return { ...meta, publishedRev: out.rev, publishedAt: out.at };
     }
-    const next: RecordingMeta = {
-      ...meta,
-      sharing: meta.sharing && meta.sharing !== "local" ? meta.sharing : "both",
-      sharedTo: c.id,
-      sharedStem: out.stem,
-      publishedAt: out.at,
-      publishedRev: out.rev,
-    };
-    delete next.shareError;
-    await writeMeta(dir, next);
-    return next;
+    pending.delete(id);
+    // the upload takes seconds: a rename or re-identify made meanwhile is on disk and must stay
+    const next = await patchMeta(dir, (m) => {
+      m.sharing = m.sharing && m.sharing !== "local" ? m.sharing : "both";
+      m.sharedTo = c.id;
+      m.sharedStem = out.stem;
+      m.publishedAt = out.at;
+      m.publishedRev = out.rev;
+      delete m.shareError;
+      delete m.sharePending;
+    });
+    return next ?? meta;
   }
 
   async function stateOf(id: string): Promise<ShareState> {
@@ -244,7 +256,17 @@ export function createSharing(env: SharingEnv): Sharing {
     return (await readMeta(dest))!;
   }
 
-  const CLEARED = ["sharedTo", "sharedStem", "publishedAt", "publishedRev", "shareError"] as const;
+  /** the copy an earlier, failed Unshare of this meeting left on this Mac */
+  async function copyOf(stem: string): Promise<RecordingMeta | null> {
+    for (const e of await fsp.readdir(cfg().recordingsDir, { withFileTypes: true }).catch(() => [])) {
+      if (!e.isDirectory()) continue;
+      const m = await readMeta(path.join(cfg().recordingsDir, e.name));
+      if (m?.sharedStem === stem && m.sharing === "both") return m;
+    }
+    return null;
+  }
+
+  const CLEARED = ["sharedTo", "sharedStem", "publishedAt", "publishedRev", "shareError", "sharePending"] as const;
 
   /** deletes this Mac's objects. A meeting that exists only in the library is copied here first, so
    *  unsharing it never deletes the only copy. Returns the meeting's local id. */
@@ -253,22 +275,51 @@ export function createSharing(env: SharingEnv): Sharing {
     const l = await load(id);
     const stem = l.meta.sharedStem;
     if (!stem) throw new Error("This meeting was not published from this Mac.");
-    const localId = l.libraryOnly ? (await saveCopy(id)).id : id;
-    await retractMeeting({
-      store,
-      stem,
-      writer: writer(),
-      captureId: l.meta.captureId ?? l.meta.id,
-      rev: l.meta.publishedRev ?? 0,
-      now: now(),
-    });
+    let localId = id;
+    if (l.libraryOnly) {
+      // kept as Both until the retract succeeds: the list then shows one row, and a retry acts on this copy
+      let copy = await copyOf(stem);
+      localId = copy?.id ?? "";
+      if (!copy) {
+        copy = await saveCopy(id);
+        localId = copy.id;
+      }
+      await writeMeta(path.join(cfg().recordingsDir, localId), {
+        ...copy,
+        sharing: "both",
+        sharedTo: l.meta.sharedTo,
+        sharedStem: stem,
+        publishedAt: l.meta.publishedAt,
+        publishedRev: l.meta.publishedRev,
+      });
+    }
+    try {
+      await retractMeeting({
+        store,
+        stem,
+        writer: writer(),
+        captureId: l.meta.captureId ?? l.meta.id,
+        rev: l.meta.publishedRev ?? 0,
+        now: now(),
+      });
+    } catch (e) {
+      env.changed();
+      throw e;
+    }
     await mirror()?.dropFolder(stem, writer());
-    const dir = path.join(cfg().recordingsDir, localId);
-    const m = (await readMeta(dir))!;
-    const next: RecordingMeta = { ...m, sharing: "local" };
-    for (const k of CLEARED) delete next[k];
-    await writeMeta(dir, next);
+    pending.delete(id);
+    await patchMeta(path.join(cfg().recordingsDir, localId), (m) => {
+      m.sharing = "local";
+      for (const k of CLEARED) delete m[k];
+    });
     return localId;
+  }
+
+  /** meetings whose edits were held back before this app last quit */
+  async function scanPending(): Promise<void> {
+    for (const e of await fsp.readdir(cfg().recordingsDir, { withFileTypes: true }).catch(() => [])) {
+      if (e.isDirectory() && (await readMeta(path.join(cfg().recordingsDir, e.name)))?.sharePending) pending.add(e.name);
+    }
   }
 
   const sharing: Sharing = {
@@ -322,21 +373,21 @@ export function createSharing(env: SharingEnv): Sharing {
     },
 
     async autoPublish(id) {
-      const dir = path.join(cfg().recordingsDir, id);
-      const meta = await readMeta(dir);
-      if (!meta || (meta.sharing ?? "local") === "local" || meta.publishedAt) return;
-      const wanted = meta.sharing!;
-      // Local until the publish is confirmed: Offline mode, a missing store or a failure leave it Local, with the reason
-      const reset = async (shareError?: string) => {
-        const m = (await readMeta(dir)) ?? meta;
-        await writeMeta(dir, { ...m, sharing: "local", ...(shareError ? { shareError } : {}) });
-      };
-      await reset();
+      const dir = sharing.dirFor(id);
+      const meta = dir && (await readMeta(dir));
+      if (!dir || !meta) return;
+      const wanted = meta.shareIntent;
+      if (!wanted) {
+        // a re-transcription or a new summary of a published meeting: the library gets the new text
+        if (meta.publishedAt && (meta.sharing ?? "local") !== "local") sharing.edited(id);
+        return;
+      }
+      await patchMeta(dir, (m) => delete m.shareIntent);
       if (!gate().ok) return;
       try {
         await sharing.set(id, wanted);
       } catch (e) {
-        await reset(`Not shared: ${(e as Error).message}`);
+        await patchMeta(dir, (m) => (m.shareError = `Not shared: ${(e as Error).message}`));
       }
     },
 
@@ -348,12 +399,28 @@ export function createSharing(env: SharingEnv): Sharing {
         setTimeout(() => {
           timers.delete(id);
           void inTurn(id, async () => {
+            let l;
             try {
-              const l = await load(id);
-              if (!l.own || (l.meta.sharing ?? "local") === "local" || !gate().ok) return;
-              await publish(id);
+              l = await load(id);
             } catch {
-              /* the next edit publishes again; a failure here has nothing to undo */
+              return;
+            }
+            if (!l.own || (l.meta.sharing ?? "local") === "local") return;
+            const held = async (reason: string) => {
+              pending.add(id);
+              if (!l.libraryOnly)
+                await patchMeta(l.dir, (m) => {
+                  m.sharePending = true;
+                  m.shareError = `Your latest edits are not in the library yet: ${reason}`;
+                }).catch(() => {});
+              env.changed();
+            };
+            const g = gate();
+            if (!g.ok) return held(g.reason);
+            try {
+              await publish(id);
+            } catch (e) {
+              await held((e as Error).message);
             }
           });
         }, delay),
@@ -372,6 +439,8 @@ export function createSharing(env: SharingEnv): Sharing {
     dirFor(id) {
       const folder = folderFromId(id);
       if (folder) return mirror()?.folderPath(folder) ?? null;
+      // an id is one folder name under the recordings folder, never a path out of it
+      if (!id || id === "." || id === ".." || /[\\/]/.test(id)) return null;
       return path.join(cfg().recordingsDir, id);
     },
 
@@ -387,6 +456,7 @@ export function createSharing(env: SharingEnv): Sharing {
       const g = gate();
       const m = mirror();
       if (!g.ok || !m) return false;
+      for (const id of [...pending]) sharing.edited(id);
       try {
         const changed = await m.sync(opts);
         pollError = null;
@@ -400,6 +470,7 @@ export function createSharing(env: SharingEnv): Sharing {
 
     startPolling(ms) {
       sharing.stop();
+      void scanPending();
       timer = setInterval(() => void sharing.poll(), ms);
       setTimeout(() => void sharing.poll(), 1500).unref?.();
     },

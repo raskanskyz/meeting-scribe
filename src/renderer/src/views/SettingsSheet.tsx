@@ -726,7 +726,9 @@ export default function SettingsSheet({
                         <p className="hint">
                           Applies to recordings made from now on, once they are transcribed. Offline mode and a
                           missing library store always keep a recording Local, and you can change any meeting on
-                          its page. Choosing Both or Shared here shares every new recording without asking again.
+                          its page. Choosing Both or Shared here shares every new recording without asking again, and with
+                          Shared each new recording's folder on this Mac, audio and screen video included, goes to the
+                          Trash once the library has it.
                         </p>
                       </div>
                       <div className="field">

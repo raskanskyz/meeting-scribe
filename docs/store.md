@@ -25,7 +25,7 @@ Meeting Scribe behaves exactly as before and nothing leaves your Mac.
       README.md                            a static guide for agents; the first publisher writes it
       digests/<yyyy>/<mm>/<stem>.<writer>.md
       meetings/<yyyy>/<mm>/<stem>.<writer>/
-          meta.json  transcript.md  transcript.json  speakers.json  summary.json  [audio.ogg]
+          meta.json  transcript.md  transcript.json  speakers.json  summary.json  [mic.webm  system.webm]
       changes/<yyyy-mm-dd>/<utc-stamp>.<writer>.<captureId>.json
                                            {"op":"publish"|"retract","stem","writer","rev","at"}
       members/<writer>.json                {"id","name","appVersion","updatedAt"}; only that member writes it
@@ -48,9 +48,9 @@ Meeting Scribe behaves exactly as before and nothing leaves your Mac.
 - A client that finds a `store.json` with a `format` other than 1 refuses to
   use the store. Test connection says so.
 
-Which of these objects exist depends on the features in use: this version
-connects, tests and guards stores; the inbox and library objects are written by
-the phone and sharing features that build on it.
+Which of these objects exist depends on the features in use: the library
+objects are written when a meeting is shared (see Sharing meetings below); the
+inbox objects are written by the phone feature that builds on it.
 
 ## One writer per object
 

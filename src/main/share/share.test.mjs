@@ -14,7 +14,7 @@ import { s3Store } from "../store/s3Store.ts";
 import { startS3Server } from "../store/s3TestServer.mjs";
 import { createSharing } from "./sharing.ts";
 import { createMirror } from "./mirror.ts";
-import { stemFor } from "./layout.ts";
+import { parseMarker, splitFolder, stemFor } from "./layout.ts";
 
 let server;
 before(async () => (server = await startS3Server()));
@@ -367,12 +367,13 @@ test("a Local recording sends no request, and neither does Offline mode, even wi
   const a = mac(p, { name: "Dana Levi", offline: true });
   a.set({ defaultSharing: "shared" });
   assert.equal(a.sharing.initialSharing(), "local", "Offline mode makes new recordings Local");
-  recording(a.recordings, "2026-12-24T08-00-12", { sharing: "shared" });
+  recording(a.recordings, "2026-12-24T08-00-12", { shareIntent: "shared" });
   const seen = server.requests.length;
   await a.sharing.autoPublish("2026-12-24T08-00-12");
   assert.equal(await a.sharing.poll(), false);
   const meta = JSON.parse(fs.readFileSync(path.join(a.recordings, "2026-12-24T08-00-12", "meta.json"), "utf8"));
-  assert.equal(meta.sharing, "local", "stays Local until changed by hand");
+  assert.equal(meta.sharing ?? "local", "local", "stays Local until changed by hand");
+  assert.equal(meta.shareIntent, undefined);
   const st = await a.sharing.state("2026-12-24T08-00-12");
   assert.equal(st.canShare, false);
   assert.match(st.reason, /Offline mode is on/);
@@ -404,15 +405,156 @@ test("a default of Both publishes a finished recording once, and a failed auto-p
   const a = mac(p, { name: "Dana Levi" });
   a.set({ defaultSharing: "both" });
   assert.equal(a.sharing.initialSharing(), "both");
-  recording(a.recordings, "2026-12-24T08-00-12", { sharing: "both" });
+  recording(a.recordings, "2026-12-24T08-00-12", { shareIntent: "both" });
   await a.sharing.autoPublish("2026-12-24T08-00-12");
   assert.equal(JSON.parse(fs.readFileSync(path.join(a.recordings, "2026-12-24T08-00-12", "meta.json"), "utf8")).publishedRev, 1);
 
   // a recording without a transcript cannot be published: it stays Local and says so
-  const dir = recording(a.recordings, "2026-12-24T10-00-00", { sharing: "both" });
+  const dir = recording(a.recordings, "2026-12-24T10-00-00", { shareIntent: "both" });
   fs.rmSync(path.join(dir, "transcript.json"));
   await a.sharing.autoPublish("2026-12-24T10-00-00");
   const meta = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
-  assert.equal(meta.sharing, "local");
+  assert.equal(meta.sharing, undefined);
+  assert.equal(meta.shareIntent, undefined);
   assert.match(meta.shareError, /no transcript yet/);
+});
+
+// Review finding pending-share-state: the control must not claim more than the library holds.
+test("until a finished recording is published it reads Local, and an edit in that window publishes nothing", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  a.set({ memberId: "m-aaaaaa" });
+  const id = "2026-12-24T08-00-12";
+  const dir = recording(a.recordings, id, { shareIntent: "shared" });
+  assert.equal((await a.sharing.state(id)).mode, "local");
+  a.sharing.edited(id);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(await keys(a.store), [], "nothing published by an early edit");
+  assert.deepEqual(a.trashed, []);
+  assert.ok(fs.existsSync(dir));
+
+  await a.sharing.autoPublish(id);
+  assert.deepEqual(a.trashed, [dir], "Shared moves the folder once the library has the meeting");
+  assert.equal((await keys(a.store)).filter((k) => k.includes("/digests/")).length, 1);
+});
+
+// Review finding publish-overwrites-edits.
+test("a rename made while the upload runs stays on disk and is what the next publish sends", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const id = "2026-12-24T08-00-12";
+  const dir = recording(a.recordings, id);
+  const renaming = createSharing({
+    loadSettings: () => a.settings,
+    saveSettings: async (patch) => a.set(patch),
+    libraryStore: async () => ({
+      ...a.store,
+      put: async (k, b, o) => {
+        if (k.includes("/digests/")) {
+          const m = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
+          fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ ...m, title: "Renamed during the upload" }));
+        }
+        return a.store.put(k, b, o);
+      },
+    }),
+    mirrorsDir: scratch(),
+    trash: async () => {},
+    appVersion: "test",
+    changed() {},
+  });
+  await renaming.set(id, "both");
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
+  assert.equal(meta.title, "Renamed during the upload");
+  assert.equal(meta.sharing, "both");
+  assert.equal(meta.publishedRev, 1);
+});
+
+// Review findings missing-republish-paths and silent-stale-republish.
+test("a new summary of a published meeting publishes again, and an edit made in Offline mode is sent after it ends", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const id = "2026-12-24T08-00-12";
+  const dir = recording(a.recordings, id);
+  await a.sharing.set(id, "both");
+  const digestKey = async () => (await keys(a.store)).find((k) => k.includes("/digests/"));
+
+  const summary = JSON.parse(fs.readFileSync(path.join(dir, "summary.json"), "utf8"));
+  fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify({ ...summary, executiveSummary: "Deploys are frozen until Friday." }));
+  await a.sharing.autoPublish(id); // what the end of a re-transcription or polish calls
+  await new Promise((r) => setTimeout(r, 400));
+  assert.match(await text(a.store, await digestKey()), /Deploys are frozen until Friday\./);
+  assert.match(await text(a.store, await digestKey()), /rev: 2\n/);
+
+  a.set({ offlineMode: true });
+  fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify({ ...summary, executiveSummary: "Written while offline." }));
+  a.sharing.edited(id);
+  await new Promise((r) => setTimeout(r, 300));
+  const held = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
+  assert.equal(held.sharePending, true);
+  assert.match(held.shareError, /not in the library yet: Offline mode is on/);
+  assert.match((await a.sharing.state(id)).error, /not in the library yet/);
+
+  a.set({ offlineMode: false });
+  await a.sharing.poll();
+  await new Promise((r) => setTimeout(r, 400));
+  assert.match(await text(a.store, await digestKey()), /Written while offline\./);
+  const sent = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
+  assert.equal(sent.sharePending, undefined);
+  assert.equal(sent.shareError, undefined);
+});
+
+// Review finding unshare-failure-duplicates.
+test("when Unshare of a library-only meeting cannot reach the store, one local copy stays listed as Both and a retry reuses it", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const id = "2026-12-24T08-00-12";
+  recording(a.recordings, id);
+  const { id: libId } = await a.sharing.set(id, "shared");
+  const failing = createSharing({
+    loadSettings: () => a.settings,
+    saveSettings: async (patch) => a.set(patch),
+    libraryStore: async () => ({ ...a.store, delete: async () => { throw new Error("The store did not answer."); } }),
+    mirrorsDir: path.join(path.dirname(a.recordings), "library"),
+    trash: async () => {},
+    appVersion: "test",
+    changed() {},
+  });
+  await assert.rejects(failing.set(libId, "local"), /did not answer/);
+  await assert.rejects(failing.set(libId, "local"), /did not answer/);
+  const folders = fs.readdirSync(a.recordings).filter((f) => !f.startsWith("."));
+  assert.equal(folders.length, 1, "each failed attempt must not add another copy");
+  const copy = JSON.parse(fs.readFileSync(path.join(a.recordings, folders[0], "meta.json"), "utf8"));
+  assert.equal(copy.sharing, "both");
+  assert.ok(copy.sharedStem);
+  assert.deepEqual(await a.sharing.listShared([copy]), [], "the library row is not listed beside its own copy");
+
+  const done = await a.sharing.set(folders[0], "local");
+  assert.equal(done.state.mode, "local");
+  assert.equal(fs.readdirSync(a.recordings).filter((f) => !f.startsWith(".")).length, 1);
+  assert.equal((await keys(a.store)).filter((k) => k.includes("/digests/")).length, 0);
+});
+
+// Review findings mirror-path-traversal and mirror-list-one-bad-row.
+test("a change marker that names a path outside the library is refused, and one damaged shared meeting does not hide the rest", async () => {
+  assert.deepEqual(splitFolder("2026-12-24_0800_weekly-sync_0a1b2c3d.m-0a1b2c"), { stem: "2026-12-24_0800_weekly-sync_0a1b2c3d", writer: "m-0a1b2c" });
+  assert.equal(splitFolder("2026-12-24_0800_/../../../../x_0a1b2c3d.m-0a1b2c"), null);
+  const evil = new TextEncoder().encode(JSON.stringify({ op: "retract", stem: "2026-12-24_0800_../../../x_0a1b2c3d", writer: "m-0a1b2c", rev: 1, at: "2026-12-24T09:00:00Z" }));
+  assert.equal(parseMarker(evil), null);
+
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const b = mac(p, { name: "Omer Katz" });
+  b.set({ memberId: "m-bbbbbb" });
+  recording(a.recordings, "2026-12-24T08-00-12");
+  recording(a.recordings, "2026-12-24T11-00-00", { title: "Planning" });
+  await a.sharing.set("2026-12-24T08-00-12", "both");
+  await a.sharing.set("2026-12-24T11-00-00", "both");
+  await b.sharing.poll();
+  assert.equal((await b.sharing.listShared([])).length, 2);
+  const mirrored = path.join(path.dirname(b.recordings), "library");
+  const metas = [];
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name === "meta.json" && metas.push(path.join(d, e.name))));
+  walk(mirrored);
+  fs.writeFileSync(metas[0], JSON.stringify({ title: "no date" }));
+  assert.equal((await b.sharing.listShared([])).length, 1);
 });

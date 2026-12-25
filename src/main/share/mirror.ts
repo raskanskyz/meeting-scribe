@@ -210,6 +210,8 @@ export function createMirror(o: { root: string; getStore(): Promise<Store | null
         try {
           const dir = dirOf(split.stem, split.writer);
           const m: PublishedMeta = JSON.parse(await fsp.readFile(path.join(dir, "meta.json"), "utf8"));
+          // a meta.json from another version or a hand edit is skipped, never allowed to hide the library
+          if (typeof m.title !== "string" || typeof m.createdAt !== "string") continue;
           rows.push({
             id: sharedId(folder),
             title: m.title,

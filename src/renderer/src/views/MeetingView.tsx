@@ -592,7 +592,8 @@ export default function MeetingView({
                             <Tick
                               done={Boolean(a.doneAt)}
                               label={a.text}
-                              onChange={(done) => !fromLibrary && onActionDone(i, a.text, done)}
+                              disabled={!canEditText}
+                              onChange={(done) => onActionDone(i, a.text, done)}
                             />
                             <span>
                               {a.owner && (
@@ -643,7 +644,7 @@ export default function MeetingView({
                       {summary.provider ?? "Claude Code"}
                     </span>
                   )}
-                  {hasText && ai?.available && !fromLibrary && (
+                  {hasText && ai?.available && canEditText && (
                     <button onClick={onGenerate} disabled={!!job}>
                       {summary ? "Regenerate summary" : "Generate summary"}
                     </button>
@@ -823,7 +824,7 @@ export default function MeetingView({
                   </span>
                 )}
                 <span className="rule-side">
-                  {ai?.available && !fromLibrary && (
+                  {ai?.available && canEditText && (
                     <button onClick={onLint} disabled={!!job}>
                       {linting ? "Polishing…" : `Polish with ${ai.name}`}
                     </button>

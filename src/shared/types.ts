@@ -372,6 +372,11 @@ export interface RecordingMeta {
   publishedRev?: number;
   /** why the last publish did not happen; cleared by the next one that does */
   shareError?: string;
+  /** what a new recording will become once it is published: `sharing` stays
+   *  Local until the library has it, so the control never claims more */
+  shareIntent?: SharingMode;
+  /** an edit that has not reached the library yet; the next poll sends it */
+  sharePending?: boolean;
   /** set on rows read from the library, never written to a meeting folder */
   sharedFrom?: SharedOrigin;
   /** a local copy made from someone's shared meeting */

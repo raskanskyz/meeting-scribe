@@ -53,12 +53,15 @@ export function stemFor(meta: Pick<RecordingMeta, "id" | "captureId" | "title" |
 /** `<stem>.<writer>`: the name of a meeting's folder and digest */
 export const folderOf = (stem: string, writer: string): string => `${stem}.${writer}`;
 
+const STEM = /^\d{4}-\d{2}-\d{2}_\d{4}_[a-z0-9-]{1,40}_[0-9a-f]{8}$/;
+
 export function splitFolder(folder: string): { stem: string; writer: string } | null {
   const i = folder.lastIndexOf(".");
   if (i <= 0) return null;
   const writer = folder.slice(i + 1);
   const stem = folder.slice(0, i);
-  return isWriterId(writer) && /^\d{4}-\d{2}-\d{2}_\d{4}_/.test(stem) ? { stem, writer } : null;
+  // the whole shape stemFor writes: a marker from any library member names folders on this Mac's disk
+  return isWriterId(writer) && STEM.test(stem) ? { stem, writer } : null;
 }
 
 /** where a stem sits in the tree: the year and month of its date */

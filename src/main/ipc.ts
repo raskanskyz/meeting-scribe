@@ -938,7 +938,7 @@ export function registerIpc(win: BrowserWindow): void {
       meta: Omit<RecordingMeta, "id" | "hasTranscript">,
     ): Promise<FinishResult> => {
       const initial = share.initialSharing();
-      const full: RecordingMeta = { ...meta, id, hasTranscript: false, ...(initial === "local" ? {} : { sharing: initial }) };
+      const full: RecordingMeta = { ...meta, id, hasTranscript: false, ...(initial === "local" ? {} : { shareIntent: initial }) };
       const recDir = path.join(loadSettings().recordingsDir, id);
       try {
         await closeStreams(id);
@@ -1189,6 +1189,7 @@ export function registerIpc(win: BrowserWindow): void {
           meta: null,
           error: error ?? `speaker naming exited with code ${code}`,
         };
+      if (changed) share.edited(id);
       return {
         changed,
         meta: await readJson<RecordingMeta>(path.join(dir, "meta.json")),
@@ -1266,8 +1267,8 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "transcript:lint",
     async (_e, id: string): Promise<LintResult> => {
-      localOnly(id);
-      const dir = path.join(loadSettings().recordingsDir, id);
+      textEdit(id);
+      const dir = dirOf(id);
       const res = await lintAndSave(dir);
       if (!res.error) await pruneAudio(dir).catch(() => false);
       if (!res.error) share.edited(id);
@@ -1289,8 +1290,8 @@ export function registerIpc(win: BrowserWindow): void {
       text: string,
       done: boolean,
     ): Promise<MeetingSummary | null> => {
-      localOnly(id);
-      const dir = recordingFolder(loadSettings().recordingsDir, id);
+      textEdit(id);
+      const dir = share.dirFor(id);
       const next = dir ? await setActionDone(dir, index, text, done) : null;
       if (next) share.edited(id);
       return next;
@@ -1300,8 +1301,8 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "summary:generate",
     async (_e, id: string): Promise<SummaryResult> => {
-      localOnly(id);
-      const dir = path.join(loadSettings().recordingsDir, id);
+      textEdit(id);
+      const dir = dirOf(id);
       const res = await summarizeAndSave(dir);
       if (!res.error) await pruneAudio(dir).catch(() => false);
       if (!res.error) share.edited(id);

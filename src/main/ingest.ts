@@ -210,7 +210,7 @@ async function ingestOne(
       ...(req.device ? { device: req.device } : {}),
       captureId,
       startedAt: startedAt.toISOString(),
-      ...(sharing && sharing !== "local" ? { sharing } : {}),
+      ...(sharing && sharing !== "local" ? { shareIntent: sharing } : {}),
     };
     await fsp.writeFile(
       path.join(recDir, "meta.json"),

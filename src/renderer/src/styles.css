@@ -200,6 +200,11 @@ mark {
   color: inherit;
 }
 
+.chk:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .chk {
   display: grid;
   flex: none;
