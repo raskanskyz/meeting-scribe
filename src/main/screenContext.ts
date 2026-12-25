@@ -7,6 +7,8 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import type { Settings } from '../shared/types'
+import { readNotes } from './notes'
+import { pickImages, screenSharing, type MarkerStill, type MeetingImages } from './notesPrompt'
 import { ocrSidecar } from './sidecar'
 import type { ScreenFrame } from './screenPrompt'
 
@@ -140,6 +142,53 @@ export async function collectScreenContext(
     return {
       dir: d,
       frames: raw.map((f, i) => ({ t: f.t, file: files[i], text: text.get(files[i]) ?? '' })),
+      cleanup: () => fsp.rm(d, { recursive: true, force: true })
+    }
+  } catch {
+    if (dir) await fsp.rm(dir, { recursive: true, force: true }).catch(() => {})
+    return null
+  }
+}
+
+/**
+ * The pictures one summary call carries, copied into a folder of their own:
+ * every marker still first, then the automatic screenshots that fit beside
+ * them. The folder is separate from `screen.dir` because polish is pointed at
+ * that one, and a marker still leaves this Mac only with a summary or a
+ * question. Null when Offline mode is on, there is nothing to show, or
+ * anything goes wrong - the caller then sends text only.
+ */
+export async function collectMeetingImages(
+  recDir: string,
+  s: Settings,
+  screen: ScreenContext | null
+): Promise<(MeetingImages & { cleanup: () => Promise<void> }) | null> {
+  const share = screenSharing(s)
+  if (!share.markerStills) return null
+  const marked = (await readNotes(recDir)).markers.filter((m) => m.still)
+  const picked = pickImages(marked, share.automatic ? (screen?.frames ?? []) : [])
+  if (!picked.markerStills.length && !picked.frames.length) return null
+  let dir: string | undefined
+  try {
+    dir = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'meeting-scribe-context-')))
+    const d = dir
+    const stills: Omit<MarkerStill, 'text'>[] = []
+    for (const m of picked.markerStills) {
+      const file = path.join(d, m.still!)
+      await fsp.copyFile(path.join(recDir, m.still!), file)
+      stills.push({ id: m.id, t: m.t, file })
+    }
+    const frames: ScreenFrame[] = []
+    for (const f of picked.frames) {
+      const file = path.join(d, path.basename(f.file))
+      await fsp.copyFile(f.file, file)
+      frames.push({ ...f, file })
+    }
+    const text = await ocr(stills.map((x) => x.file))
+    return {
+      dir: d,
+      markerStills: stills.map((x) => ({ ...x, text: text.get(x.file) ?? '' })),
+      frames,
       cleanup: () => fsp.rm(d, { recursive: true, force: true })
     }
   } catch {

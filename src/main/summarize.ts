@@ -1,10 +1,11 @@
 import fs from 'node:fs'
-import type { ActionItem, MeetingSummary, TranscriptSegment } from '../shared/types'
+import type { ActionItem, MeetingNotes, MeetingSummary, TranscriptSegment } from '../shared/types'
 import type { Provider } from './providers'
 import { sidecarAsset } from './sidecar'
 import { fmtTs } from './transcript'
 import type { ScreenContext } from './screenContext'
 import { framesForRange, renderScreenContext } from './screenPrompt'
+import { meetingContext, type MeetingImages } from './notesPrompt'
 
 const GENERATE_TIMEOUT_MS = 5 * 60 * 1000
 const MAX_TRANSCRIPT_CHARS = 300_000
@@ -21,11 +22,13 @@ export interface SummaryInput {
   createdAt: string
   speakers: string[]
   segments: TranscriptSegment[]
-  /** opt-in screenshots + OCR from the recording; absent means transcript-only */
-  screen?: ScreenContext | null
+  /** what was typed and flagged while recording */
+  notes?: MeetingNotes | null
+  /** pictures for this call: marker stills, then opt-in automatic screenshots; absent means text only */
+  images?: MeetingImages | null
 }
 
-function buildPrompt(input: SummaryInput, screen = ''): string {
+function buildPrompt(input: SummaryInput, context = ''): string {
   let transcript = input.segments
     .map((s) => `[${fmtTs(s.start)}] ${s.speaker}: ${s.text}`)
     .join('\n')
@@ -51,15 +54,15 @@ Rules:
 Meeting: ${input.title}
 Date: ${input.createdAt}
 Participants: ${input.speakers.join(', ') || 'unknown'}
-${screen}
+${context}
 Transcript:
 ${transcript}`
 }
 
 /**
- * One model call that must return a JSON object. With screen context it tries
- * that first and, on ANY failure (timeout, bad reply, no image access), reruns
- * with the plain transcript-only prompt - screen context is never a way for
+ * One model call that must return a JSON object. With pictures it tries that
+ * first and, on ANY failure (timeout, bad reply, no image access), reruns with
+ * the plain prompt that names no picture - screen context is never a way for
  * polish or summary to fail. A provider without image support gets the OCR text
  * only, so there is nothing to attach.
  */
@@ -115,7 +118,6 @@ const actionItems = (v: unknown): ActionItem[] =>
 const LINT_CHUNK_CHARS = 4_000
 const LINT_TIMEOUT_MS = 10 * 60 * 1000
 const LINT_SCREEN_FRAMES = 3
-const SUMMARY_SCREEN_FRAMES = 10
 
 interface LexiconGroup {
   canonical: string
@@ -285,19 +287,21 @@ export async function lintTranscript(
 }
 
 export async function generateSummary(llm: Llm, input: SummaryInput): Promise<MeetingSummary> {
-  const shown = input.screen?.frames.slice(0, SUMMARY_SCREEN_FRAMES) ?? []
-  const block = input.screen
-    ? renderScreenContext(
-        shown,
-        'Use it ONLY as supporting context for what the meeting covered (names, documents, tools, figures on screen). The summary must still be grounded in what was said.',
-        llm.provider.imageHint
-      )
-    : ''
+  const context = meetingContext(
+    input.notes,
+    input.images,
+    'Use it ONLY as supporting context for what the meeting covered (names, documents, tools, figures on screen). The summary must still be grounded in what was said.',
+    llm.provider.imageHint
+  )
   const parsed = await llmJson(
     llm,
-    buildPrompt(input),
-    input.screen && block
-      ? { prompt: buildPrompt(input, block), dir: input.screen.dir, files: shown.map((f) => f.file) }
+    buildPrompt(input, context.text),
+    context.withImages
+      ? {
+          prompt: buildPrompt(input, context.withImages.text),
+          dir: context.withImages.dir,
+          files: context.withImages.files
+        }
       : null
   )
   return {

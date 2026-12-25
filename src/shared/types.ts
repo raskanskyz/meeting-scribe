@@ -184,6 +184,28 @@ export interface TranscriptSegment {
   cluster?: string;
 }
 
+/** A moment flagged while recording, with what was typed for it. */
+export interface Marker {
+  id: number;
+  /** seconds on the recording's clock - pauses excluded, so the transcript's clock */
+  t: number;
+  note: string;
+  /** the still's file name in the meeting folder. Main sets it once the file
+   *  exists; absent when the screen was not being recorded at that moment */
+  still?: string;
+}
+
+/** What was typed and flagged during a recording: notes.json in its folder. */
+/** what one recording may hold; the page stops at these and main enforces them */
+export const NOTES_MAX_CHARS = 20_000;
+export const MARKER_NOTE_MAX_CHARS = 300;
+export const MARKERS_MAX = 200;
+
+export interface MeetingNotes {
+  notes: string;
+  markers: Marker[];
+}
+
 export interface ActionItem {
   owner: string | null;
   text: string;

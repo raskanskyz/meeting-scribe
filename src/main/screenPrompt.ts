@@ -11,7 +11,7 @@ export interface ScreenFrame {
 // keep the added prompt small and predictable however busy the screen was
 const MAX_OCR_CHARS = 1_000
 
-const tidy = (text: string): string =>
+export const tidy = (text: string): string =>
   text
     .split('\n')
     .map((l) => l.trim())

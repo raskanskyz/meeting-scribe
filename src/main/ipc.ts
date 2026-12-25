@@ -45,7 +45,12 @@ import { readSummary, saveSummary, setActionDone } from "./actionItems";
 import { searchTranscripts } from "./searchIndex";
 import { isSharingMode, registerShareIpc } from "./share/ipc";
 import { rosterTracks } from "./standInIndex";
-import { collectScreenContext, type ScreenContext } from "./screenContext";
+import {
+  collectMeetingImages,
+  collectScreenContext,
+  type ScreenContext,
+} from "./screenContext";
+import { notesSettled, readNotes, saveStill, writeNotes } from "./notes";
 import {
   buildTranscriptMd,
   type SpeakerRecord,
@@ -68,6 +73,7 @@ import type {
   FileTrack,
   IngestResult,
   LintResult,
+  MeetingNotes,
   MeetingSummary,
   ProviderTestResult,
   RecordingMeta,
@@ -259,15 +265,22 @@ async function summarizeAndSave(
   if (!meta || !segs?.length)
     return { error: "Transcribe this recording first." };
   try {
-    const summary = await withScreen(dir, screen, (sc) =>
-      generateSummary(active.llm, {
-        title: meta.title,
-        createdAt: meta.createdAt,
-        speakers: meta.speakers ?? [],
-        segments: segs,
-        screen: sc,
-      }),
-    );
+    const notes = await readNotes(dir);
+    const summary = await withScreen(dir, screen, async (sc) => {
+      const images = await collectMeetingImages(dir, s, sc);
+      try {
+        return await generateSummary(active.llm, {
+          title: meta.title,
+          createdAt: meta.createdAt,
+          speakers: meta.speakers ?? [],
+          segments: segs,
+          notes,
+          images,
+        });
+      } finally {
+        await images?.cleanup().catch(() => {});
+      }
+    });
     return { summary: await saveSummary(dir, summary) };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
@@ -362,6 +375,13 @@ async function closeStreams(id: string): Promise<void> {
   }
 }
 
+/**
+ * Recordings still being made. Notes and stills are written only into these:
+ * the ids are main's own, so a window cannot aim a write at another folder,
+ * and a write arriving after its recording ended is dropped.
+ */
+const openSessions = new Set<string>();
+
 let restoreOutput: (() => Promise<void>) | null = null;
 
 export async function restoreOutputDevice(): Promise<void> {
@@ -427,6 +447,18 @@ export function registerIpc(win: BrowserWindow): void {
     log: (message) => console.warn(message),
   });
   app.on("before-quit", () => void live.stop());
+
+  // ⌘M flags a moment while a recording is open. The key is taken here,
+  // before the page and the menus see it: preventing it at this point is what
+  // keeps Window > Minimize from running too. With nothing recording it is
+  // left to that menu.
+  win.webContents.on("before-input-event", (event, input) => {
+    if (!recNow || input.type !== "keyDown") return;
+    if (!input.meta || input.control || input.alt || input.shift) return;
+    if (input.key.toLowerCase() !== "m") return;
+    event.preventDefault();
+    if (!input.isAutoRepeat) win.webContents.send("rec:markerKey");
+  });
 
   // best-effort AI polish + summary after batch transcription; a provider
   // failure must never fail the transcription itself
@@ -946,6 +978,7 @@ export function registerIpc(win: BrowserWindow): void {
     const id = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     closedSessions.delete(id);
     await fsp.mkdir(path.join(s.recordingsDir, id), { recursive: true });
+    openSessions.add(id);
 
     const model = modelFor(s, s.language);
     // a transcriber left from a call whose window crashed would make start() a no-op
@@ -977,7 +1010,36 @@ export function registerIpc(win: BrowserWindow): void {
       markRecording(false);
       await restoreOutputDevice();
       await closeStreams(id);
-      return removeSessionFolder(loadSettings().recordingsDir, id);
+      const base = loadSettings().recordingsDir;
+      // a still being written now would be put back into the removed folder
+      openSessions.delete(id);
+      await notesSettled(path.join(base, id));
+      return removeSessionFolder(base, id);
+    },
+  );
+
+  ipcMain.handle(
+    "rec:notes",
+    async (_e, id: string, doc: unknown): Promise<MeetingNotes | null> => {
+      if (!openSessions.has(id)) return null;
+      return writeNotes(path.join(loadSettings().recordingsDir, id), doc);
+    },
+  );
+
+  ipcMain.handle(
+    "rec:still",
+    async (
+      _e,
+      id: string,
+      markerId: number,
+      jpeg: ArrayBuffer,
+    ): Promise<string | null> => {
+      if (!openSessions.has(id)) return null;
+      return saveStill(
+        path.join(loadSettings().recordingsDir, id),
+        markerId,
+        new Uint8Array(jpeg),
+      );
     },
   );
 
@@ -1023,8 +1085,12 @@ export function registerIpc(win: BrowserWindow): void {
         ...(initial === "local" ? {} : { shareIntent: initial }),
       };
       const recDir = path.join(loadSettings().recordingsDir, id);
+      // no note or still is accepted from here on; the ones already being
+      // written land before the meeting is handed to transcription
+      openSessions.delete(id);
       try {
         await closeStreams(id);
+        await notesSettled(recDir);
         await fsp.writeFile(
           path.join(recDir, "meta.json"),
           JSON.stringify(full, null, 2),
@@ -1368,6 +1434,11 @@ export function registerIpc(win: BrowserWindow): void {
       return res;
     },
   );
+
+  ipcMain.handle("notes:get", (_e, id: string): Promise<MeetingNotes> => {
+    const dir = recordingFolder(loadSettings().recordingsDir, id);
+    return dir ? readNotes(dir) : Promise.resolve({ notes: "", markers: [] });
+  });
 
   ipcMain.handle(
     "summary:get",
