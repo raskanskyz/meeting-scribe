@@ -83,7 +83,7 @@ fun PairScreen(graph: Graph, onPaired: () -> Unit) {
                 },
                 shape = RoundedCornerShape(5.dp), modifier = Modifier.testTag("scan"),
                 colors = ButtonDefaults.buttonColors(containerColor = paper.accent, contentColor = paper.onAccent),
-            ) { Text("Scan code") }
+            ) { Text("Scan code", color = paper.onAccent) }
             Spacer(Modifier.height(8.dp))
             Text("No camera? Paste the code text instead.", color = paper.dim, style = MaterialTheme.typography.bodyMedium)
             OutlinedTextField(

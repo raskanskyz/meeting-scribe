@@ -62,7 +62,7 @@ fun RecordScreen(graph: Graph, onRecord: () -> Unit, onStop: () -> Unit) {
                 onClick = onStop, modifier = Modifier.testTag("stop"),
                 colors = ButtonDefaults.buttonColors(containerColor = paper.text, contentColor = paper.bg),
                 shape = RoundedCornerShape(5.dp),
-            ) { Text("Stop") }
+            ) { Text("Stop", color = paper.bg) }
         } else {
             Button(
                 onClick = onRecord, modifier = Modifier.testTag("record"),
@@ -71,7 +71,7 @@ fun RecordScreen(graph: Graph, onRecord: () -> Unit, onStop: () -> Unit) {
             ) {
                 androidx.compose.foundation.layout.Box(Modifier.size(10.dp).background(paper.onAccent, CircleShape))
                 Spacer(Modifier.size(8.dp))
-                Text("Record")
+                Text("Record", color = paper.onAccent)
             }
         }
         if (last != null && !recording) {
