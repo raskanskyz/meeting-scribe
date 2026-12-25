@@ -36,15 +36,21 @@ export const claude: Provider = {
     // "Invalid API key" - strip it so the CLI always uses its own auth
     const env = { ...process.env }
     delete env.ANTHROPIC_API_KEY
-    // screenshots are handed over as file paths in the prompt; Claude may only
-    // Read inside the one temp dir holding them (dontAsk denies everything else)
-    const imageArgs = images
+    // --strict-mcp-config keeps the MCP servers and claude.ai connectors the user
+    // set up for their own work out of the call: once --tools drops ToolSearch,
+    // every connected tool's full definition rides in the request (hundreds of
+    // tools, ~700k tokens of plan allowance per summary).
+    // Screenshots are handed over as file paths in the prompt; Claude may only
+    // Read inside the one temp dir holding them (dontAsk denies everything else).
+    // A text-only prompt needs no tools; --tools takes several values, so
+    // '--tools', '' stays last or it would swallow the flags after it.
+    const toolArgs = images
       ? ['--tools=Read', '--permission-mode=dontAsk', `--add-dir=${images.dir}`]
-      : []
+      : ['--tools', '']
     const out = await runCli(
       'Claude',
       bin,
-      ['-p', '--output-format', 'json', '--model', model, ...imageArgs],
+      ['-p', '--output-format', 'json', '--model', model, '--strict-mcp-config', ...toolArgs],
       prompt,
       timeoutMs,
       env

@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { commonBinDirs, detectBinary, parseShellPath } from "./providers/detect.ts";
 import { childPath } from "./providers/spawn.ts";
-import { unwrapClaude } from "./providers/claude.ts";
+import { claude, unwrapClaude } from "./providers/claude.ts";
 import { unwrapCodex } from "./providers/codex.ts";
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ms-detect-")));
@@ -50,6 +50,25 @@ test("claude envelope is unwrapped to the reply text", () => {
   assert.equal(unwrapClaude(JSON.stringify({})), "");
   assert.throws(() => unwrapClaude(JSON.stringify({ is_error: true, result: "Invalid API key" })), /Invalid API key/);
   assert.throws(() => unwrapClaude("not json"));
+});
+
+// Bug: a screenshot summary carried every MCP server and claude.ai connector tool
+// the user had connected (605 definitions, ~700k tokens), work services included.
+// The stand-in CLI answers with the arguments it was started with.
+test("claude calls skip the user's MCP config, with Read as the only tool for screenshots and no tools otherwise", async () => {
+  const bin = path.join(tmp, "argv-claude");
+  fs.writeFileSync(bin, "#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({ result: JSON.stringify(process.argv.slice(2)) }));\n", { mode: 0o755 });
+  const argsOf = async (images) => JSON.parse(await claude.run(bin, "hi", { model: "sonnet", timeoutMs: 10000, images }));
+
+  const text = await argsOf(undefined);
+  assert.ok(text.includes("--strict-mcp-config"));
+  assert.deepEqual(text.slice(text.indexOf("--tools")), ["--tools", ""]);
+
+  const dir = path.join(tmp, "shots");
+  const withShots = await argsOf({ dir, files: [path.join(dir, "1.png")] });
+  assert.ok(withShots.includes("--strict-mcp-config"));
+  assert.deepEqual(withShots.filter((a) => a.startsWith("--tools")), ["--tools=Read"]);
+  assert.ok(withShots.includes(`--add-dir=${dir}`));
 });
 
 test("codex prints only the final message, so unwrapping just trims", () => {
