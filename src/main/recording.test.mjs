@@ -87,6 +87,8 @@ function recordingApp(t, model, settings = {}) {
     isDestroyed: () => false, setTitle: () => {}, setProgressBar: () => {},
     webContents: { send: (channel, payload) => events.push({ channel, ...payload }) },
   });
+  // the in-call transcriber polls on a timer that would keep the test process alive
+  t.after(() => handlers.get("rec:abort")(null, "none"));
   return {
     invoke: (name, ...args) => handlers.get(name)(null, ...args),
     recordingsDir, calls, events, complete, captureStates, liveRuns, order,
