@@ -220,7 +220,8 @@ export function createSharing(env: SharingEnv): Sharing {
     if (!g.ok) return { ...base, canShare: false, reason: g.reason };
     if (mode !== "local" && l.meta.sharedTo && l.meta.sharedTo !== libraryConfig()!.id)
       return { ...base, canShare: false, reason: "This meeting was published to a library store that is no longer connected." };
-    if (mode === "local" && !l.meta.hasTranscript && !(await fsp.stat(path.join(l.dir, "transcript.json")).catch(() => null)))
+    // a waiting automatic share keeps the control live so Local can skip it while the transcript is still being made
+    if (mode === "local" && !l.meta.shareIntent && !l.meta.hasTranscript && !(await fsp.stat(path.join(l.dir, "transcript.json")).catch(() => null)))
       return { ...base, canShare: false, reason: "Share after this recording has been transcribed." };
     return { ...base, canShare: true };
   }

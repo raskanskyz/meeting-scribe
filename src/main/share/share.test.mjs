@@ -623,3 +623,23 @@ test("an edit to a meeting published to a store that is no longer the library is
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(mine(), before);
 });
+
+// Review finding intent-skip-blocked-until-transcribed.
+test("a recording still being transcribed can have its waiting automatic share skipped", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const id = "2026-12-24T08-00-12";
+  const dir = recording(a.recordings, id, { shareIntent: "both", hasTranscript: false });
+  fs.rmSync(path.join(dir, "transcript.json"));
+  const st = await a.sharing.state(id);
+  assert.equal(st.canShare, true);
+  assert.equal(st.intent, "both");
+
+  assert.equal((await a.sharing.set(id, "local")).state.intent, undefined);
+  fs.writeFileSync(path.join(dir, "transcript.json"), JSON.stringify(SEGMENTS));
+  await a.sharing.autoPublish(id); // the transcript lands
+  assert.deepEqual(await keys(a.store), []);
+  const plain = recording(a.recordings, "2026-12-24T09-00-00", { hasTranscript: false });
+  fs.rmSync(path.join(plain, "transcript.json"));
+  assert.match((await a.sharing.state("2026-12-24T09-00-00")).reason, /transcribed/);
+});
