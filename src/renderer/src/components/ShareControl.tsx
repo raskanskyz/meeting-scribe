@@ -103,6 +103,12 @@ export default function ShareControl({ rec, onMoved, onChanged }: Props) {
             Screen video and voiceprints never do.
           </p>
           <p>Everyone connected to that library can read it, and others' agents may. You can unshare later.</p>
+          {asking === "shared" && (
+            <p>
+              The meeting's folder on this Mac, audio and screen video included, then goes to the Trash. You can still open
+              the meeting from the library and save a local copy.
+            </p>
+          )}
           <div className="row">
             <button className="primary" disabled={busy} onClick={() => apply(asking)}>
               {busy ? "Publishing…" : `Share as ${LABEL[asking]}`}
