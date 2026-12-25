@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import {
+  openScreenCapture,
+  screenFailureWarning,
+  startScreenCapture,
+  type ScreenCapture,
+} from "../screenCapture";
 import type { SystemCaptureMode, TrackName } from "../../../shared/types";
 
 export type RecStatus = "idle" | "recording" | "paused" | "saving";
@@ -127,11 +133,7 @@ export function useRecorder() {
   >({});
 
   const tracksRef = useRef<Partial<Record<TrackName, Track>>>({});
-  const screenRef = useRef<{
-    stream: MediaStream;
-    recorder: MediaRecorder;
-    mixCtx?: AudioContext;
-  } | null>(null);
+  const screenRef = useRef<ScreenCapture | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
   const sessionRef = useRef<string | null>(null);
   const startedAtRef = useRef(0);
@@ -203,55 +205,18 @@ export function useRecorder() {
       setScreenWarning("");
       if (screenSourceId) {
         try {
-          const video = {
-            // Electron's desktop-capture constraints predate the standard types
-            // ponytail: modest caps - meeting capture needs legibility, not 30fps/5K
-            mandatory: {
-              chromeMediaSource: "desktop",
-              chromeMediaSourceId: screenSourceId,
-              maxWidth: 2560,
-              maxHeight: 1600,
-              maxFrameRate: 10,
-            },
-          } as unknown as MediaTrackConstraints;
-          const stream = await navigator.mediaDevices.getUserMedia({
-            audio: false,
-            video,
-          });
-          stream.getVideoTracks()[0].onended = () =>
-            setScreenWarning(
-              "Screen source ended (window closed?) - the rest of this meeting has no video.",
-            );
-          // the video gets the meeting sound too: mix both stems into one
-          // audio track on a separate context for the video recording
-          let mixCtx: AudioContext | undefined;
-          try {
-            mixCtx = new AudioContext();
-            const dest = mixCtx.createMediaStreamDestination();
-            Object.values(tracks).forEach((t) =>
-              mixCtx!.createMediaStreamSource(t!.stream).connect(dest),
-            );
-            dest.stream.getAudioTracks().forEach((a) => stream.addTrack(a));
-          } catch {
-            /* a silent video beats no video */
-          }
-          const recorder = new MediaRecorder(stream, {
-            mimeType: "video/webm",
-            videoBitsPerSecond: 2_500_000,
-          });
-          recorder.ondataavailable = async (e) => {
-            if (e.data.size > 0)
-              await api.recAppend(
-                sessionId,
-                "screen",
-                await e.data.arrayBuffer(),
-              );
-          };
-          screenRef.current = { stream, recorder, mixCtx };
-        } catch (e) {
-          setScreenWarning(
-            `Screen recording failed: ${e instanceof Error ? e.message : e}. Grant Screen Recording to Meeting Scribe in System Settings → Privacy & Security.`,
+          screenRef.current = await openScreenCapture(
+            screenSourceId,
+            Object.values(tracks).map((t) => t!.stream),
+            async (data) =>
+              api.recAppend(sessionId, "screen", await data.arrayBuffer()),
+            () =>
+              setScreenWarning(
+                "Screen source ended (window closed?) - the rest of this meeting has no video.",
+              ),
           );
+        } catch (e) {
+          setScreenWarning(screenFailureWarning(e));
         }
       }
 
@@ -262,7 +227,14 @@ export function useRecorder() {
       });
 
       Object.values(tracks).forEach((t) => t!.recorder.start(CHUNK_MS));
-      screenRef.current?.recorder.start(CHUNK_MS);
+      if (screenRef.current) {
+        try {
+          startScreenCapture(screenRef.current, CHUNK_MS);
+        } catch (e) {
+          screenRef.current = null;
+          setScreenWarning(screenFailureWarning(e));
+        }
+      }
       accumRef.current = 0;
       startedAtRef.current = Date.now();
       setElapsed(0);
