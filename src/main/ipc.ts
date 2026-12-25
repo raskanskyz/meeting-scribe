@@ -48,9 +48,11 @@ import {
 } from "./summarize";
 import { detect, listProviders, selected, status } from "./providers";
 import { updateSettingsFile } from "./settingsFile";
+import { answerQuestion } from "./ask";
 import { DIARIZE_MODEL, modelEngine } from "../shared/types";
 import type { TranscriptMatch } from "../shared/search";
 import type {
+  AskResult,
   DiscardLeftover,
   FileTrack,
   IngestResult,
@@ -1261,6 +1263,33 @@ export function registerIpc(win: BrowserWindow): void {
       if (!res.error) await pruneAudio(dir).catch(() => false);
       return res;
     },
+  );
+
+  ipcMain.handle(
+    "ask:question",
+    (_e, id: string, question: string): Promise<AskResult> =>
+      answerQuestion(question, {
+        offline: () => loadSettings().offlineMode,
+        llm: () => activeLlm(loadSettings()),
+        meeting: async () => {
+          const dir =
+            typeof id === "string"
+              ? recordingFolder(loadSettings().recordingsDir, id)
+              : null;
+          if (!dir) return null;
+          const [meta, segments] = await Promise.all([
+            readJson<RecordingMeta>(path.join(dir, "meta.json")),
+            readJson<TranscriptSegment[]>(path.join(dir, "transcript.json")),
+          ]);
+          if (!meta || !Array.isArray(segments) || !segments.length) return null;
+          return {
+            title: meta.title,
+            createdAt: meta.createdAt,
+            speakers: meta.speakers ?? [],
+            segments,
+          };
+        },
+      }),
   );
 
   ipcMain.handle("transcribe:start", (_e, id: string, language?: string) =>

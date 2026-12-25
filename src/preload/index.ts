@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
+  AskResult,
   AudioSetupStatus,
   CalendarResult,
   ProviderInfo,
@@ -194,6 +195,9 @@ const api = {
     done: boolean,
   ): Promise<MeetingSummary | null> =>
     ipcRenderer.invoke("summary:actionDone", id, index, text, done),
+  /** one question about one meeting, answered from its transcript */
+  askMeeting: (id: string, question: string): Promise<AskResult> =>
+    ipcRenderer.invoke("ask:question", id, question),
 
   getSpeakers: (id: string): Promise<SpeakerInfo[]> =>
     ipcRenderer.invoke("speakers:get", id),

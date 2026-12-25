@@ -215,6 +215,35 @@ export interface LintResult {
   totalBatches?: number;
 }
 
+/** the longest question the Ask field takes, in characters */
+export const ASK_MAX_QUESTION_CHARS = 1000;
+
+/** a transcript row an answer points at */
+export interface AskCite {
+  /** index of the row in the meeting's transcript */
+  seg: number;
+  /** that row's start in seconds, as the answering tool was shown it */
+  start: number;
+}
+
+/** a stretch of an answer, then the rows that support it */
+export interface AskPart {
+  text: string;
+  cites: AskCite[];
+}
+
+export interface AskAnswer {
+  parts: AskPart[];
+  /** the AI tool that answered and the model it was asked for */
+  provider: string;
+  model: string;
+}
+
+export interface AskResult {
+  answer?: AskAnswer;
+  error?: string;
+}
+
 export type TrackName = "mic" | "system";
 
 /** on-disk recording files: the two audio tracks plus the optional screen video */
