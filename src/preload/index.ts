@@ -7,7 +7,8 @@ import type {
   ProviderStatus,
   ProviderTestResult,
   DownloadProgress,
-  DiscardLeftover,
+  FinishResult,
+  KeptFolder,
   FileTrack,
   HfValidation,
   IngestResult,
@@ -106,8 +107,8 @@ const api = {
   recFinish: (
     id: string,
     meta: Omit<RecordingMeta, "id" | "hasTranscript">,
-  ): Promise<RecordingMeta> => ipcRenderer.invoke("rec:finish", id, meta),
-  recAbort: (id: string): Promise<DiscardLeftover | null> =>
+  ): Promise<FinishResult> => ipcRenderer.invoke("rec:finish", id, meta),
+  recAbort: (id: string): Promise<KeptFolder | null> =>
     ipcRenderer.invoke("rec:abort", id),
   /** tell the tray whether the call audio has gone silent mid-recording */
   recCallSilent: (silent: boolean): Promise<void> =>

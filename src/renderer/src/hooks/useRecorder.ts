@@ -345,49 +345,70 @@ export function useRecorder() {
     setStatus("recording");
   }, []);
 
+  /**
+   * Stop and save. Resolves to the saved recording's id, or to a message
+   * saying the recording was not saved and which folder kept its audio. It
+   * always ends idle, since capture is already stopped and an unsaved folder
+   * must not block the next recording.
+   */
   const stop = useCallback(
-    async (title?: string, invitees?: string[]): Promise<string> => {
+    async (
+      title?: string,
+      invitees?: string[],
+    ): Promise<{ saved: string } | { unsaved: string }> => {
       setStatus("saving");
       const tracks = tracksRef.current;
+      const id = sessionRef.current!;
       const durationSec =
         accumRef.current +
         (status === "recording"
           ? (Date.now() - startedAtRef.current) / 1000
           : 0);
 
-      await Promise.all(
-        [
-          ...Object.values(tracks).map((t) => t!.recorder),
-          ...(screenRef.current ? [screenRef.current.recorder] : []),
-        ].map(stopRecorder),
-      );
-      // ondataavailable handlers fire before onstop, but the async IPC appends may
-      // still be in flight; give them a beat before closing the file
-      await new Promise((r) => setTimeout(r, 300));
+      try {
+        await Promise.all(
+          [
+            ...Object.values(tracks).map((t) => t!.recorder),
+            ...(screenRef.current ? [screenRef.current.recorder] : []),
+          ].map(stopRecorder),
+        );
+        // ondataavailable handlers fire before onstop, but the async IPC appends may
+        // still be in flight; give them a beat before closing the file
+        await new Promise((r) => setTimeout(r, 300));
 
-      Object.values(tracks).forEach((t) => {
-        t!.stream.getTracks().forEach((s) => s.stop());
-      });
-      screenRef.current?.stream.getTracks().forEach((s) => s.stop());
-      screenRef.current = null;
-      await ctxRef.current?.close();
+        Object.values(tracks).forEach((t) => {
+          t!.stream.getTracks().forEach((s) => s.stop());
+        });
+        screenRef.current?.stream.getTracks().forEach((s) => s.stop());
+        screenRef.current = null;
+        await ctxRef.current?.close().catch(() => {});
 
-      const id = sessionRef.current!;
-      await api.recFinish(id, {
-        title: title?.trim() || `Meeting ${new Date().toLocaleString()}`,
-        createdAt: new Date().toISOString(),
-        durationSec: Math.round(durationSec),
-        tracks: Object.keys(tracks) as TrackName[],
-        ...(invitees?.length ? { invitees } : {}),
-      });
-
-      tracksRef.current = {};
-      setAnalysers({});
-      setElapsed(0);
-      setCaptureMode(null);
-      settle(null);
-      setStatus("idle");
-      return id;
+        const done = await api.recFinish(id, {
+          title: title?.trim() || `Meeting ${new Date().toLocaleString()}`,
+          createdAt: new Date().toISOString(),
+          durationSec: Math.round(durationSec),
+          tracks: Object.keys(tracks) as TrackName[],
+          ...(invitees?.length ? { invitees } : {}),
+        });
+        return "saved" in done
+          ? { saved: id }
+          : {
+              unsaved: `Recording stopped but not saved (${done.kept.reason}). Its audio is kept in ${done.kept.folder}.`,
+            };
+      } catch (e) {
+        return {
+          unsaved: `Recording stopped, but Meeting Scribe could not confirm it was saved (${e instanceof Error ? e.message : e}). Check the recordings folder for ${id}.`,
+        };
+      } finally {
+        ctxRef.current = null;
+        tracksRef.current = {};
+        sessionRef.current = null;
+        setAnalysers({});
+        setElapsed(0);
+        setCaptureMode(null);
+        settle(null);
+        setStatus("idle");
+      }
     },
     [status, settle],
   );

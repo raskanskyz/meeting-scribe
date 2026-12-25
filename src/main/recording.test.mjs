@@ -80,10 +80,10 @@ for (const model of [
     const { id } = await app.invoke("rec:begin");
     assert.equal(app.calls.length, 0);
     await app.invoke("rec:append", id, "mic", Buffer.from("audio"));
-    const meta = await app.invoke("rec:finish", id, {
+    const { saved } = await app.invoke("rec:finish", id, {
       title: "Meeting", createdAt: new Date().toISOString(), durationSec: 3, tracks: ["mic"],
     });
-    assert.equal(meta.hasTranscript, false);
+    assert.equal(saved.hasTranscript, false);
     assert.equal(app.calls.length, 1);
     assert.equal(app.calls[0][0], "transcribe");
     assert.equal(app.calls[0][app.calls[0].indexOf("--engine") + 1], modelEngine(model));
@@ -104,6 +104,36 @@ test("abort deletes the take without starting transcription", async (t) => {
   await app.invoke("rec:append", id, "mic", Buffer.from("audio"));
   assert.equal(await app.invoke("rec:abort", id), null);
   assert.equal(fs.existsSync(path.join(app.recordingsDir, id)), false);
+  assert.equal(app.calls.length, 0);
+});
+
+// Stop and save that cannot write the recording must not leave the app
+// recording: it reports the folder still holding the audio and ends the
+// recording state, so the recorder can go idle and the next take can start.
+test("a save that cannot be written keeps the audio, names its folder and ends recording", async (t) => {
+  const app = recordingApp(t, "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx");
+  const { id } = await app.invoke("rec:begin");
+  await app.invoke("rec:append", id, "mic", Buffer.from("audio"));
+  const take = path.join(app.recordingsDir, id);
+  // the track file opens asynchronously; the folder may only lock once the
+  // take holds audio, as it does after the first chunk of a real recording
+  while (fs.statSync(path.join(take, "mic.webm"), { throwIfNoEntry: false })?.size !== 5)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  fs.chmodSync(take, 0o555);
+  let result;
+  try {
+    result = await app.invoke("rec:finish", id, {
+      title: "Meeting", createdAt: new Date().toISOString(), durationSec: 3, tracks: ["mic"],
+    });
+  } finally {
+    // after hooks run in order, so the harness would remove root before a later hook unlocked it
+    fs.chmodSync(take, 0o755);
+  }
+  assert.equal(result.saved, undefined);
+  assert.equal(result.kept.folder, take);
+  assert.equal(result.kept.reason, "permission denied");
+  assert.equal(fs.readFileSync(path.join(take, "mic.webm"), "utf8"), "audio");
+  assert.deepEqual(app.captureStates, [true, false]);
   assert.equal(app.calls.length, 0);
 });
 

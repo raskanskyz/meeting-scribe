@@ -466,13 +466,21 @@ export default function App() {
 
   const stopRecording = useCallback(async () => {
     if (recorder.status !== "recording" && recorder.status !== "paused") return;
-    const id = await recorder.stop(title, invitees);
+    const done = await recorder.stop(title, invitees);
+    setTitle("");
+    setInvitees([]);
+    if ("unsaved" in done) {
+      // the warning lives on the recording page; a stop from the bar, the
+      // tray or a link would otherwise leave the audio behind unannounced
+      setRecError(done.unsaved);
+      setPage("recording");
+      return;
+    }
+    const id = done.saved;
     // main starts transcribing the moment a recording is saved, but its first
     // progress event waits for the transcriber to launch; without this the
     // page would offer Transcribe for a job that is already running
     noteProgress({ recordingId: id, phase: "loading" }, true);
-    setTitle("");
-    setInvitees([]);
     await refreshRecs();
     setOpenId(id);
     setPage("meeting");

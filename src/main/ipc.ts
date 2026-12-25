@@ -32,7 +32,11 @@ import { audioEnsure, audioStatus, captureMode } from "./audiosetup";
 import { validateHfToken } from "./hf";
 import { setTrayCallSilent, setTrayRecording } from "./tray";
 import { setCaptureRecording } from "./captureStatus";
-import { recordingFolder, removeSessionFolder } from "./recordingFolder";
+import {
+  recordingFolder,
+  removeSessionFolder,
+  systemReason,
+} from "./recordingFolder";
 import { readSummary, saveSummary, setActionDone } from "./actionItems";
 import { searchTranscripts } from "./searchIndex";
 import { collectScreenContext, type ScreenContext } from "./screenContext";
@@ -53,7 +57,8 @@ import { DIARIZE_MODEL, modelEngine } from "../shared/types";
 import type { TranscriptMatch } from "../shared/search";
 import type {
   AskResult,
-  DiscardLeftover,
+  FinishResult,
+  KeptFolder,
   FileTrack,
   IngestResult,
   LintResult,
@@ -878,7 +883,7 @@ export function registerIpc(win: BrowserWindow): void {
   // clean up the session and report a folder that could not be deleted
   ipcMain.handle(
     "rec:abort",
-    async (_e, id: string): Promise<DiscardLeftover | null> => {
+    async (_e, id: string): Promise<KeptFolder | null> => {
       markRecording(false);
       await restoreOutputDevice();
       await closeStreams(id);
@@ -903,25 +908,33 @@ export function registerIpc(win: BrowserWindow): void {
     },
   );
 
+  // A save that fails is returned, not thrown: capture has already stopped,
+  // so the recording state ends either way and the person is told which
+  // folder holds the unsaved audio.
   ipcMain.handle(
     "rec:finish",
     async (
       _e,
       id: string,
       meta: Omit<RecordingMeta, "id" | "hasTranscript">,
-    ) => {
-      await closeStreams(id);
+    ): Promise<FinishResult> => {
       const full: RecordingMeta = { ...meta, id, hasTranscript: false };
       const recDir = path.join(loadSettings().recordingsDir, id);
-      await fsp.writeFile(
-        path.join(recDir, "meta.json"),
-        JSON.stringify(full, null, 2),
-      );
-      await restoreOutputDevice();
-      markRecording(false);
+      try {
+        await closeStreams(id);
+        await fsp.writeFile(
+          path.join(recDir, "meta.json"),
+          JSON.stringify(full, null, 2),
+        );
+      } catch (e) {
+        return { kept: { folder: recDir, reason: systemReason(e) } };
+      } finally {
+        await restoreOutputDevice();
+        markRecording(false);
+      }
 
       void runTranscription(id);
-      return full;
+      return { saved: full };
     },
   );
 

@@ -297,11 +297,18 @@ export type RecordingSource = "mac" | "phone" | "import";
 /** the sources ingestAudio accepts - anything not captured on this Mac */
 export type IngestSource = Exclude<RecordingSource, "mac">;
 
-/** what a discard could not delete, so the person can remove it by hand */
-export interface DiscardLeftover {
+/**
+ * A session folder that still holds audio after its recording ended - a
+ * discard could not delete it, or a stop could not save it - with the
+ * system's reason, so the person knows where the audio is.
+ */
+export interface KeptFolder {
   folder: string;
   reason: string;
 }
+
+/** what Stop and save ended with: the saved recording, or the folder kept unsaved */
+export type FinishResult = { saved: RecordingMeta } | { kept: KeptFolder };
 
 export interface RecordingMeta {
   id: string;
