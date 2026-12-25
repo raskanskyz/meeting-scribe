@@ -11,6 +11,7 @@ import { flushSync } from "react-dom";
 import {
   ChevronDown,
   FileAudio,
+  Layers,
   MoreHorizontal,
   Smartphone,
   Users,
@@ -85,6 +86,8 @@ interface Props {
   aiJobs: Record<string, AiJobType | undefined>;
   onTranscribe: (id: string, lang: string) => void;
   onRename: (id: string, title: string) => void;
+  /** read the list again, after an answer that changes which captures are one meeting */
+  onRefresh: () => void;
   onRemoved: (id: string) => void;
   calendar: CalendarResult | null;
   onRefreshCalendar: () => Promise<unknown>;
@@ -167,6 +170,7 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     aiJobs,
     onTranscribe,
     onRename,
+    onRefresh,
     onRemoved,
     calendar,
     onRefreshCalendar,
@@ -371,6 +375,8 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     const shown: RecordingMeta[] = [];
     let outside = 0;
     for (const r of recs ?? []) {
+      // another capture of a meeting is listed inside it, under the primary's row
+      if (r.link && !r.link.isPrimary && r.link.ids.length > 1) continue;
       if (status === "done" && !r.hasTranscript) continue;
       if (status === "todo" && r.hasTranscript) continue;
       if (phrase && !named(r) && !lines?.byId.has(r.id)) continue;
@@ -890,6 +896,16 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                   )}
                   <small className="mrow-meta">
                     {rowTime(start)} · {minutes(r.durationSec)}
+                    {r.link && r.link.ids.length > 1 && (
+                      <span
+                        className="mrow-src"
+                        title="Recordings of this meeting from different people or devices, shown as one"
+                      >
+                        {" · "}
+                        <Layers size={11} aria-hidden="true" />{" "}
+                        {r.link.ids.length} captures
+                      </span>
+                    )}
                     {r.sharedFrom && (
                       <span
                         className="mrow-src"
@@ -933,6 +949,26 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                     )}
                     {r.audioDeletedAt && <> · transcript only</>}
                   </small>
+                  {r.link?.offers.slice(0, 1).map((o) => (
+                    <span key={o.id} className="mrow-offer">
+                      <span>
+                        Same meeting as <bdi>{o.title || "another recording"}</bdi>?
+                      </span>
+                      {[true, false].map((yes) => (
+                        <button
+                          key={String(yes)}
+                          className="link"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void api.answerSameMeeting(r.id, o.id, yes).then(onRefresh);
+                          }}
+                          onKeyDown={ownEnter}
+                        >
+                          {yes ? "Yes" : "No"}
+                        </button>
+                      ))}
+                    </span>
+                  ))}
                   {steps ? (
                     <span className="mrow-job">
                       {stepLine(steps)}

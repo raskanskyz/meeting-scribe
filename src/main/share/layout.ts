@@ -16,10 +16,10 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 export const newWriterId = (): string => `m-${randomBytes(3).toString("hex")}`;
 export const isWriterId = (s: string): boolean => /^m-[0-9a-f]{6}$/.test(s);
 
-/** Identifies one meeting across captures. Calendar-based keys belong to the
- *  meeting-identity part; until then a capture is its own meeting. */
-export const meetingKey = (meta: Pick<RecordingMeta, "id" | "captureId">): string =>
-  `cap:${meta.captureId ?? meta.id}`;
+/** Identifies one meeting across captures: `cal:<hash>` of the calendar event
+ *  when the capture began in one (see calendarKey), else the capture itself. */
+export const meetingKey = (meta: Pick<RecordingMeta, "id" | "captureId" | "meetingKey">): string =>
+  meta.meetingKey || `cap:${meta.captureId ?? meta.id}`;
 
 export const startOf = (meta: Pick<RecordingMeta, "startedAt" | "createdAt">): Date => {
   const d = new Date(meta.startedAt ?? meta.createdAt);
@@ -44,7 +44,7 @@ const p2 = (n: number) => String(n).padStart(2, "0");
 
 /** `<date>_<hhmm>_<slug>_<key8>`, from the meeting's start in UTC. key8 is the
  *  first 8 hex characters of the SHA-256 of the meeting key. */
-export function stemFor(meta: Pick<RecordingMeta, "id" | "captureId" | "title" | "startedAt" | "createdAt">): string {
+export function stemFor(meta: Pick<RecordingMeta, "id" | "captureId" | "meetingKey" | "title" | "startedAt" | "createdAt">): string {
   const d = startOf(meta);
   const date = `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}`;
   return `${date}_${p2(d.getUTCHours())}${p2(d.getUTCMinutes())}_${slug(meta.title)}_${sha256(meetingKey(meta)).slice(0, 8)}`;

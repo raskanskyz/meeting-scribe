@@ -121,6 +121,7 @@ for e in events {
     "myStatus": myStatus,
     "attendees": attendees
   ]
+  if let ext = e.calendarItemExternalIdentifier, !ext.isEmpty { dict["externalId"] = ext }
   if let loc = e.location, !loc.isEmpty { dict["location"] = loc }
   if let notes = e.notes, !notes.isEmpty { dict["notes"] = String(notes.prefix(2000)) }
   if let url = e.url?.absoluteString { dict["url"] = url }

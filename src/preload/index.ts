@@ -259,6 +259,9 @@ const api = {
   /** Local, Both or Shared; resolves to the meeting to show afterwards */
   shareSet: (id: string, mode: SharingMode): Promise<ShareResult> =>
     ipcRenderer.invoke("share:set", id, mode),
+  /** answer Same meeting? for two recordings */
+  answerSameMeeting: (a: string, b: string, yes: boolean): Promise<void> =>
+    ipcRenderer.invoke("links:answer", a, b, yes),
   /** a local recording made from a meeting in the shared library */
   saveLibraryCopy: (id: string): Promise<RecordingMeta> =>
     ipcRenderer.invoke("library:saveCopy", id),

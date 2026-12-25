@@ -9,7 +9,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { ingestAudio, pickEvent } from "./ingest.ts";
+import { ingestAudio, pickEvent, eventAround, keyOfEvent } from "./ingest.ts";
+import { calendarKey } from "./share/link.ts";
 
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "ingest-"));
 
@@ -208,4 +209,26 @@ test("a path that is not a file is refused", async () => {
     ingestAudio({ file: os.tmpdir(), source: "import" }, deps),
     /could not be read/,
   );
+});
+
+// Source: task "Link captures of one meeting with no server" (meeting key from
+// the calendar UID and the occurrence start).
+test("a capture inside a calendar event carries that event's meeting key", async () => {
+  const ev = { ...weekly, externalId: "040000008200E00074C5B7101A82E008" };
+  const { deps, audio, meta } = setup([ev]);
+  const r = await ingestAudio({ file: audio("k.ogg"), source: "phone", startedAt: new Date("2026-12-24T07:05:00Z") }, deps);
+  assert.equal(meta(r.id).meetingKey, calendarKey("040000008200e00074c5b7101a82e008", "2026-12-24T07:00:00Z"));
+  // no UID from the calendar, no event: the capture is its own meeting
+  const none = setup([weekly]);
+  const r2 = await ingestAudio({ file: none.audio("n.ogg"), source: "phone", startedAt: new Date("2026-12-24T07:05:00Z") }, none.deps);
+  assert.equal(none.meta(r2.id).meetingKey, undefined);
+});
+
+test("pressing Record a few minutes before the event still finds it, but not an event hours away", async () => {
+  const ev = { ...weekly, externalId: "uid-1" };
+  const at = (iso) => (when) => Promise.resolve([ev].filter((e) => Date.parse(e.start) <= when.getTime() && when.getTime() < Date.parse(e.end)));
+  const early = await eventAround(at(), new Date("2026-12-24T06:55:00Z"));
+  assert.equal(keyOfEvent(early), calendarKey("uid-1", "2026-12-24T07:00:00Z"));
+  assert.equal(await eventAround(at(), new Date("2026-12-24T06:30:00Z")), null);
+  assert.equal(keyOfEvent(null), undefined);
 });

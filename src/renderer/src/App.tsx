@@ -855,6 +855,7 @@ export default function App() {
         aiJobs={aiJobs}
         onTranscribe={transcribe}
         onRename={rename}
+        onRefresh={() => void refreshRecs()}
         onRemoved={removed}
         calendar={calendar}
         onRefreshCalendar={refreshCalendar}
@@ -952,6 +953,8 @@ export default function App() {
             onGenerate={() => runAiJob(openRec.id, "summary")}
             onLint={() => runAiJob(openRec.id, "lint")}
             onRename={(next) => rename(openRec.id, next)}
+            all={recs ?? []}
+            onOpenCapture={(id) => setOpenId(id)}
             onMetaChanged={mergeMeta}
             onSpeakersRenamed={refreshRecs}
             onTranscribe={() => transcribe(openRec.id)}

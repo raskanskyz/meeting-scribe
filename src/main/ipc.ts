@@ -20,7 +20,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { diarizeSidecar, runSidecar } from "./sidecar";
 import { fetchAt, fetchUpcoming } from "./calendar";
-import { ingestAudio } from "./ingest";
+import { createLinker } from "./share/linking";
+import { eventAround, ingestAudio, keyOfEvent } from "./ingest";
 import { registerPhoneIpc } from "./phoneIpc";
 import {
   ensureMultiOutput,
@@ -366,6 +367,12 @@ export async function restoreOutputDevice(): Promise<void> {
 
 export function registerIpc(win: BrowserWindow): void {
   const share = registerShareIpc(win, { loadSettings, saveSettings });
+  const linker = createLinker({
+    file: path.join(app.getPath("userData"), "library", "links.json"),
+    selfWriter: () => loadSettings().memberId,
+    ownerName: () => loadSettings().ownerName,
+    dirFor: (id) => share.dirFor(id),
+  });
 
   /** a meeting's folder: its recording folder or, for a shared meeting, its copy of the library's text */
   const dirOf = (id: string): string => share.dirFor(id) ?? path.join(loadSettings().recordingsDir, "__missing__");
@@ -600,6 +607,20 @@ export function registerIpc(win: BrowserWindow): void {
     if (code === 0) await aiPost(id, recDir);
     return code;
   }
+
+  /** The calendar key of the event a recording began in. Saving waits at most
+   *  a few seconds for EventKit, so a slow or blocked calendar costs the
+   *  recording its link by event, never the recording. */
+  const calendarKeyAt = async (at: Date): Promise<string | undefined> => {
+    try {
+      return await Promise.race([
+        eventAround(fetchAt, at).then(keyOfEvent),
+        new Promise<undefined>((r) => setTimeout(r, 4000)),
+      ]);
+    } catch {
+      return undefined;
+    }
+  };
 
   const ingestDeps = () => ({
     recordingsDir: loadSettings().recordingsDir,
@@ -939,7 +960,18 @@ export function registerIpc(win: BrowserWindow): void {
       meta: Omit<RecordingMeta, "id" | "hasTranscript">,
     ): Promise<FinishResult> => {
       const initial = share.initialSharing();
-      const full: RecordingMeta = { ...meta, id, hasTranscript: false, ...(initial === "local" ? {} : { shareIntent: initial }) };
+      // the folder name is the start time; createdAt is when Stop was pressed
+      const startedAt = new Date(id.replace(/T(\d{2})-(\d{2})-(\d{2})$/, "T$1:$2:$3") + "Z");
+      const started = Number.isNaN(startedAt.getTime()) ? {} : { startedAt: startedAt.toISOString() };
+      const key = Number.isNaN(startedAt.getTime()) ? undefined : await calendarKeyAt(startedAt);
+      const full: RecordingMeta = {
+        ...meta,
+        id,
+        hasTranscript: false,
+        ...started,
+        ...(key ? { meetingKey: key } : {}),
+        ...(initial === "local" ? {} : { shareIntent: initial }),
+      };
       const recDir = path.join(loadSettings().recordingsDir, id);
       try {
         await closeStreams(id);
@@ -1001,10 +1033,17 @@ export function registerIpc(win: BrowserWindow): void {
     }
     // the library's meetings that have no local recording here
     out.push(...(await share.listShared(out).catch(() => [])));
-    return out.sort((a, b) =>
+    const sorted = out.sort((a, b) =>
       (b.createdAt ?? "").localeCompare(a.createdAt ?? ""),
     );
+    // linking reads only text already on this Mac; a failure leaves the rows as they are
+    return linker.annotate(sorted).catch(() => sorted);
   });
+
+  ipcMain.handle(
+    "links:answer",
+    (_e, a: string, b: string, yes: boolean) => linker.answer(a, b, yes === true),
+  );
 
   ipcMain.handle("recordings:delete", async (_e, id: string) => {
     localOnly(id);

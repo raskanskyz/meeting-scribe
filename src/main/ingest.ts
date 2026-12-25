@@ -8,6 +8,7 @@ import type {
   RecordingMeta,
   SharingMode,
 } from "../shared/types";
+import { calendarKey } from "./share/link.ts";
 
 /**
  * The one way audio that was not captured on this Mac becomes a recording: a
@@ -85,6 +86,27 @@ export function pickEvent(
     .sort((a, b) => Date.parse(b.start) - Date.parse(a.start));
   return fits[0] ?? null;
 }
+
+/** People press Record a few minutes before the event starts: when nothing
+ *  runs at `at`, an event beginning within this window after it is the one. */
+const EARLY_MS = 10 * 60_000;
+
+/** The calendar event a capture beginning at `at` belongs to, or null. The
+ *  calendar never delays or fails a capture. */
+export async function eventAround(
+  eventsAt: (at: Date) => Promise<CalendarEvent[]>,
+  at: Date,
+): Promise<CalendarEvent | null> {
+  const running = pickEvent(await eventsAt(at).catch(() => []), at);
+  if (running) return running;
+  const soon = new Date(at.getTime() + EARLY_MS);
+  const later = (await eventsAt(soon).catch(() => [])).filter((e) => Date.parse(e.start) >= at.getTime());
+  return pickEvent(later, soon);
+}
+
+/** `cal:<hash>` for the event's UID and this occurrence's start, when the calendar gave a UID */
+export const keyOfEvent = (e: CalendarEvent | null): string | undefined =>
+  (e?.externalId ? (calendarKey(e.externalId, e.start) ?? undefined) : undefined);
 
 const invitees = (e: CalendarEvent): string[] =>
   e.attendees
@@ -189,10 +211,7 @@ async function ingestOne(
       req.startedAt ??
       startFromFileName(req.file) ??
       new Date(st.mtimeMs - durationSec * 1000);
-    const event = pickEvent(
-      await deps.eventsAt(startedAt).catch(() => []),
-      startedAt,
-    );
+    const event = await eventAround(deps.eventsAt, startedAt);
 
     id = await claimFolder(dir, startedAt);
     const recDir = path.join(dir, id);
@@ -209,6 +228,7 @@ async function ingestOne(
       source: req.source,
       ...(req.device ? { device: req.device } : {}),
       captureId,
+      ...(keyOfEvent(event) ? { meetingKey: keyOfEvent(event) } : {}),
       startedAt: startedAt.toISOString(),
       ...(sharing && sharing !== "local" ? { shareIntent: sharing } : {}),
     };

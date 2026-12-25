@@ -73,6 +73,9 @@ interface Props {
   find?: FoundLine & { n: number };
   /** the saved meetings changed (published, unshared); `show` is the meeting to open instead of this one */
   onSharingChanged: (show?: string) => void;
+  /** every recording in the list, to show the other captures of this meeting */
+  all: readonly RecordingMeta[];
+  onOpenCapture: (id: string) => void;
 }
 
 /** what the running step is busy with, when the transcriber says */
@@ -105,6 +108,8 @@ export default function MeetingView({
   onTranscribe,
   find,
   onSharingChanged,
+  all,
+  onOpenCapture,
 }: Props) {
   const [segs, setSegs] = useState<TranscriptSegment[] | null>(null);
   const [speakers, setSpeakers] = useState<SpeakerInfo[]>([]);
@@ -468,6 +473,47 @@ export default function MeetingView({
           </div>
 
           {copyError && <p className="warn-banner">{copyError}</p>}
+
+          {rec.link && rec.link.ids.length > 1 && (
+            <section className="captures" aria-label="Captures of this meeting">
+              <h3>Captures of this meeting</h3>
+              <ul>
+                {rec.link.ids.map((id) => {
+                  const c = all.find((r) => r.id === id);
+                  if (!c) return null;
+                  const offers = rec.link!.names.filter((n) => n.id === id);
+                  const mine = !c.sharedFrom || c.sharedFrom.own;
+                  return (
+                    <li key={id}>
+                      <button className="link" onClick={() => onOpenCapture(id)} disabled={id === rec.id}>
+                        <bdi>{c.title}</bdi>
+                      </button>
+                      {" · "}
+                      {c.sharedFrom ? (c.sharedFrom.own ? "yours, shared" : <>from <bdi>{c.sharedFrom.name}</bdi></>) : c.source === "phone" ? "phone" : "this Mac"}
+                      {id === rec.link!.primary && " · primary"}
+                      {offers.map((n) => (
+                        <span key={n.cluster} className="capture-offer">
+                          {" · "}
+                          <bdi>{n.speaker}</bdi> may be <bdi>{n.name}</bdi> ({Math.round(n.share * 100)}% of their talk is while {n.name} speaks)
+                          {mine && (
+                            <>
+                              {" "}
+                              <button
+                                className="link"
+                                onClick={() => void api.renameSpeaker(id, n.cluster, n.name).then(() => onSpeakersRenamed())}
+                              >
+                                Use this name
+                              </button>
+                            </>
+                          )}
+                        </span>
+                      ))}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
 
           {rec.sharedFrom && !rec.sharedFrom.own && (
             <p className="share-note" role="status">

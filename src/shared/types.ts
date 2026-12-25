@@ -289,8 +289,25 @@ export interface CalendarAttendee {
   status: string;
 }
 
+/** What the meeting list knows about a row's meeting: the captures that were
+ *  linked into it and the matches not sure enough to link */
+export interface MeetingLink {
+  /** the row that stands for the meeting; its Mac does any post-processing */
+  primary: string;
+  /** every capture of the meeting, primary first */
+  ids: string[];
+  /** a capture other than the primary is shown inside the meeting, not as a row */
+  isPrimary: boolean;
+  /** captures of other meetings that may be this one, from text only */
+  offers: { id: string; title: string; score: number }[];
+  /** unnamed speakers in a capture of this meeting that another capture's recorder may be */
+  names: { id: string; cluster: string; speaker: string; name: string; share: number }[];
+}
+
 export interface CalendarEvent {
   id: string;
+  /** the iCal UID (EventKit's calendarItemExternalIdentifier), shared by every attendee's copy; one per series */
+  externalId?: string;
   title: string;
   start: string;
   end: string;
@@ -361,6 +378,10 @@ export interface RecordingMeta {
   device?: string;
   /** identifies one capture so the same one never becomes a second recording */
   captureId?: string;
+  /** `cal:<hash>` of the calendar event the capture began in; absent = `cap:<captureId>` */
+  meetingKey?: string;
+  /** set on list rows only: the other captures of this meeting and what a person may confirm */
+  link?: MeetingLink;
   /** ISO (UTC) time the meeting's audio began; createdAt equals it for
    *  ingested audio, so the list sorts by when the meeting happened */
   startedAt?: string;

@@ -226,6 +226,7 @@ export function createMirror(o: { root: string; getStore(): Promise<Store | null
             source: m.source as RecordingMeta["source"],
             startedAt: m.startedAt,
             captureId: m.captureId,
+            ...(typeof m.key === "string" && m.key.startsWith("cal:") ? { meetingKey: m.key } : {}),
             sharedTo: storeId,
             sharedStem: split.stem,
             publishedAt: m.publishedAt,

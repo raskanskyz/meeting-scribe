@@ -215,3 +215,38 @@ every backend must pass, against a real S3-compatible server. The test script st
 that server (`rclone serve s3`, pinned version and checksum, downloaded once
 into `~/.cache/meeting-scribe-test`) as your user on a loopback port; it needs no
 administrator rights. Set `MS_RCLONE` to use an rclone binary you already have.
+
+## Several captures of one meeting
+
+When two people record one meeting, or one person records on a Mac and a
+phone, each capture stays its own recording and its own library folder. Every
+Mac decides for itself, from the library text it already has, which captures
+are one meeting. There is no server and no job, so every Mac applies the same
+rules and reaches the same answer. Nothing is written to the library for this.
+
+1. **Calendar event.** A capture that began in a calendar event carries the key
+   `cal:` plus the SHA-256 of the event's iCal UID (EventKit's
+   `calendarItemExternalIdentifier`, trimmed and lower-cased) and the
+   occurrence's start in UTC, so each occurrence of a recurring event is its
+   own meeting. Only the hash is stored and published. Without an event the key
+   is `cap:<captureId>`. Captures with one key are one meeting, shown as one
+   row with a capture count. Meeting Scribe reads events through macOS
+   Calendar only, so a Google calendar counts once it is added under System
+   Settings, Internet Accounts.
+2. **Shared speech.** Captures with different keys, from different Macs (or a
+   Mac and its own phone), that overlap for five minutes or more are compared by
+   text: the share of four-word phrases the sparser capture has in each
+   five-minute window that the other capture has in the same window, after
+   clock correction. The clock offset is the median time difference of phrases
+   that occur once in each capture, and is kept with the link. A median of 30%
+   or more links the captures; from 10% the list asks *Same meeting?*, and the
+   answer is kept on this Mac only (`links.json` next to the mirrors).
+3. **Primary capture.** One capture stands for the meeting: the one with a
+   summary, then the most named speakers, then the longest, then the lowest
+   writer id. Every Mac picks the same one; its Mac is the one to do any
+   post-processing and writes the result under its own prefix.
+4. **Names.** An unnamed speaker in one capture whose talk falls at least 70%
+   inside another capture's recorder's turns (shifted by the clock offset) is
+   offered that recorder's name, which the person can accept. Voiceprints are
+   never read or sent. Captures that did not come from a person's own Mac,
+   such as a phone's, offer no name.

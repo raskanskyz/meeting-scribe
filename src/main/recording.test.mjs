@@ -8,6 +8,8 @@ import { test } from "node:test";
 import ts from "typescript";
 import { modelEngine } from "../shared/types.ts";
 import * as recordingFolder from "./recordingFolder.ts";
+import * as ingest from "./ingest.ts";
+import * as linking from "./share/linking.ts";
 import { createSharing } from "./share/sharing.ts";
 import * as standInIndex from "./standInIndex.ts";
 
@@ -53,6 +55,10 @@ function recordingApp(t, model) {
     } },
     "../shared/types": { modelEngine },
     "./recordingFolder": recordingFolder,
+    "./ingest": ingest,
+    "./share/linking": linking,
+    // no calendar on the test machine: a recording keeps its own key
+    "./calendar": { fetchAt: async () => [], fetchUpcoming: async () => ({ status: "ok", events: [] }) },
     // the real sharing logic with no library store: these recordings stay Local
     "./share/ipc": {
       isSharingMode: (v) => ["local", "shared", "both"].includes(v),
@@ -70,7 +76,7 @@ function recordingApp(t, model) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   vm.runInNewContext(js, {
-    module, exports: module.exports, Buffer, console,
+    module, exports: module.exports, Buffer, console, setTimeout, clearTimeout,
     require: (id) => id.startsWith("node:") ? require(id) : mocks[id] ?? {},
   });
   module.exports.registerIpc({
