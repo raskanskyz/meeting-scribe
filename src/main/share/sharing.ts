@@ -88,6 +88,8 @@ export function createSharing(env: SharingEnv): Sharing {
   const writer = () => cfg().memberId;
   /** edits not yet in the library: meetings whose last publish failed or was held back */
   const pending = new Set<string>();
+  /** why a library-only meeting's edits are held; its meta.json lives in the mirror and takes no flags */
+  const heldReason = new Map<string, string>();
   const metaPath = (dir: string) => path.join(dir, "meta.json");
   async function readMeta(dir: string): Promise<RecordingMeta | null> {
     try {
@@ -173,12 +175,13 @@ export function createSharing(env: SharingEnv): Sharing {
       shareAudio: !!c.shareAudio,
       now: now(),
     });
+    pending.delete(id);
+    heldReason.delete(id);
     await mirror()?.refreshFolder(out.stem, w).catch(() => {});
     if (libraryOnly) {
       env.changed();
       return { ...meta, publishedRev: out.rev, publishedAt: out.at };
     }
-    pending.delete(id);
     // the upload takes seconds: a rename or re-identify made meanwhile is on disk and must stay
     const next = await patchMeta(dir, (m) => {
       m.sharing = m.sharing && m.sharing !== "local" ? m.sharing : "both";
@@ -207,7 +210,8 @@ export function createSharing(env: SharingEnv): Sharing {
       shareAudio,
       publishedAt: l.meta.publishedAt,
       publishedRev: l.meta.publishedRev,
-      error: l.meta.shareError,
+      error: l.meta.shareError ?? heldReason.get(id),
+      ...(l.meta.shareIntent ? { intent: l.meta.shareIntent } : {}),
       libraryOnly: l.libraryOnly,
       own: l.own,
       ...(l.row && !l.own ? { recorder: l.row.sharedFrom!.name } : {}),
@@ -329,6 +333,8 @@ export function createSharing(env: SharingEnv): Sharing {
       inTurn(id, async () => {
         const before = await load(id);
         if (!before.own) throw new Error("Only the person who recorded this meeting can change how it is shared.");
+        // a choice made by hand replaces the automatic share a new recording was waiting for
+        if (before.meta.shareIntent && !before.libraryOnly) await patchMeta(before.dir, (m) => delete m.shareIntent);
         const current: SharingMode = before.meta.sharing ?? "local";
         if (mode === current) return { id, state: await stateOf(id) };
         const inLibrary = (stem: string) => sharedId(keysFor(stem, writer()).folder);
@@ -406,9 +412,16 @@ export function createSharing(env: SharingEnv): Sharing {
               return;
             }
             if (!l.own || (l.meta.sharing ?? "local") === "local") return;
+            // the control already says this meeting's store is gone; an edit must not land in another one
+            if (l.meta.sharedTo && l.meta.sharedTo !== libraryConfig()?.id) {
+              pending.delete(id);
+              heldReason.delete(id);
+              return;
+            }
             const held = async (reason: string) => {
               pending.add(id);
-              if (!l.libraryOnly)
+              if (l.libraryOnly) heldReason.set(id, `Your latest edits are not in the library yet: ${reason}`);
+              else
                 await patchMeta(l.dir, (m) => {
                   m.sharePending = true;
                   m.shareError = `Your latest edits are not in the library yet: ${reason}`;

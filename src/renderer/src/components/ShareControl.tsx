@@ -56,8 +56,10 @@ export default function ShareControl({ rec, onMoved, onChanged }: Props) {
   };
 
   const pick = (next: SharingMode) => {
-    if (next === mode || busy) return;
+    if (busy) return;
     setError("");
+    // Local pressed while an automatic share is waiting: skip it
+    if (next === mode) return state.intent ? void apply(next) : undefined;
     // leaving Local publishes, and leaving anything else for Local removes
     setAsking(next);
   };
@@ -83,7 +85,9 @@ export default function ShareControl({ rec, onMoved, onChanged }: Props) {
         <span className="share-note">
           {state.canShare
             ? mode === "local"
-              ? HELP.local
+              ? state.intent
+                ? `Will be shared as ${LABEL[state.intent]} once it is transcribed. Press Local to keep it only on this Mac.`
+                : HELP.local
               : `${HELP[mode]}${state.publishedRev ? ` Published as revision ${state.publishedRev}.` : ""}`
             : state.reason}
         </span>

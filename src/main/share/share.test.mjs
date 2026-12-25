@@ -558,3 +558,68 @@ test("a change marker that names a path outside the library is refused, and one 
   fs.writeFileSync(metas[0], JSON.stringify({ title: "no date" }));
   assert.equal((await b.sharing.listShared([])).length, 1);
 });
+
+// Review finding library-pending-never-cleared.
+test("a held edit on the recorder's own library-only meeting shows why and is sent once, not on every poll", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const id = "2026-12-24T08-00-12";
+  recording(a.recordings, id);
+  const { id: libId } = await a.sharing.set(id, "shared");
+  a.set({ offlineMode: true });
+  a.sharing.edited(libId);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.match((await a.sharing.state(libId)).error, /not in the library yet: Offline mode is on/);
+
+  a.set({ offlineMode: false });
+  const markers = async () => (await keys(a.store)).filter((k) => k.includes("/changes/")).length;
+  const before = await markers();
+  await a.sharing.poll();
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(await markers(), before + 1);
+  assert.equal((await a.sharing.state(libId)).error, undefined);
+  await a.sharing.poll();
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(await markers(), before + 1, "the next poll has nothing left to send");
+});
+
+// Review finding share-intent-overrides-choice; the captain asked for a way to skip the store per recording.
+test("a new recording waiting for its automatic share shows it, and any choice made by hand replaces it", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const skipped = "2026-12-24T08-00-12";
+  const dir = recording(a.recordings, skipped, { shareIntent: "shared" });
+  const waiting = await a.sharing.state(skipped);
+  assert.equal(waiting.mode, "local");
+  assert.equal(waiting.intent, "shared");
+
+  const res = await a.sharing.set(skipped, "local");
+  assert.equal(res.state.intent, undefined);
+  await a.sharing.autoPublish(skipped);
+  assert.deepEqual(await keys(a.store), [], "Local pressed: nothing is sent");
+  assert.ok(fs.existsSync(dir));
+
+  const chosen = "2026-12-24T10-00-00";
+  const dir2 = recording(a.recordings, chosen, { shareIntent: "shared" });
+  await a.sharing.set(chosen, "both");
+  await a.sharing.autoPublish(chosen);
+  assert.deepEqual(a.trashed, [], "Both chosen by hand is not turned into Shared");
+  assert.ok(fs.existsSync(dir2));
+});
+
+// Review finding republish-to-other-store.
+test("an edit to a meeting published to a store that is no longer the library is not sent to the new one", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const id = "2026-12-24T08-00-12";
+  recording(a.recordings, id);
+  await a.sharing.set(id, "both");
+  const other = prefix();
+  a.set({ stores: [...a.settings.stores, { id: "s-other", name: "Other", kind: "s3", endpoint: server.endpoint, region: server.region, bucket: server.bucket, prefix: other, pathStyle: true }], libraryStore: "s-other" });
+  // only this test's two prefixes: other tests' timers share the server's request log
+  const mine = () => writes().filter((r) => r.includes(`/${p}/`) || r.includes(`/${other}/`)).length;
+  const before = mine();
+  a.sharing.edited(id);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(mine(), before);
+});

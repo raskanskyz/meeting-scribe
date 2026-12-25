@@ -402,6 +402,8 @@ export interface ShareState {
   publishedAt?: string;
   publishedRev?: number;
   error?: string;
+  /** a new recording waiting for its automatic share; any choice made by hand cancels it */
+  intent?: SharingMode;
   /** the meeting exists only in the library (shared without a local copy) */
   libraryOnly: boolean;
   /** this Mac recorded it, so it may edit and unshare it */
