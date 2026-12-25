@@ -99,6 +99,13 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   use up to 10 screenshots of the screen recording, taken when the picture
   changed, plus the text read from them on-device with Apple Vision. Turn it on
   in Settings → Privacy or in the setup wizard. See [Privacy](#privacy).
+- **Notes and markers** - while recording, type notes and press _Add marker_
+  (⌘M) to flag a moment, with a note of its own. When the screen is being
+  recorded, a marker also saves a still of it (JPEG, up to 1280 px wide). The
+  meeting page shows your notes, each marker beside the transcript at its time
+  with its still, and a mark on the player. The summary gets the notes as
+  guidance and every marker with its time, note and still. See
+  [Privacy](#privacy).
 - **Calendar aware** - a Swift EventKit sidecar lists upcoming meetings above
   the meeting list, each with a Record button that starts a recording with the
   title and invitees filled in and a Prepare link that fills them in without
@@ -180,7 +187,7 @@ npm run package:share  # zip with DMG + INSTALL.txt for sharing with peers (unsi
 `npm test` does not run the tests under `tests/`. Run those separately:
 
 ```bash
-node tests/download.test.ts          # likewise ask.test.ts, days.test.ts, media.test.ts, openActions.test.ts, places.test.ts, screenCapture.test.ts, speakerLabel.test.ts, steps.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
+node tests/download.test.ts          # likewise ask.test.ts, days.test.ts, markerPlaces.test.ts, media.test.ts, openActions.test.ts, places.test.ts, screenCapture.test.ts, speakerLabel.test.ts, steps.test.ts, stillSize.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
 uv run --with numpy python tests/test_mic_speakers.py   # likewise test_mlx_vad.py
 uv run tests/test_live_follow.py   # transcribing during the call; decodes a real recording, no model needed
 ```
@@ -192,6 +199,7 @@ renderer (React)                    main (Electron)              sidecars
 ────────────────                    ───────────────              ────────
 getUserMedia mic + system tap ──►   rec:append ──► <track>.webm
 getUserMedia screen (desktop) ──►   rec:append ──► screen.webm
+notes, markers, marker stills ──►   rec:notes / rec:still ──► notes.json, marker-NN.jpg
                                     rec:finish  ─────────────►   python/transcribe.py (whisper + swift/diarize-sidecar)
                                                 └────────────►   claude / codex exec … (polish + summary)
 a question on a meeting page ───►   ask:question ────────────►   claude / codex exec … (that meeting's transcript + the question)
@@ -199,7 +207,8 @@ a question on a meeting page ───►   ask:question ───────�
                                     (BlackHole route only)
                                     multi-out + output switch ►  swift/audio-sidecar     (CoreAudio)
                                     setup wizard status/heal ─►  swift/audiosetup-sidecar (CoreAudio)
-                                    screen context (opt-in) ──►  swift/ocr-sidecar       (Vision OCR)
+                                    screen context (opt-in),
+                                    marker stills ────────────►  swift/ocr-sidecar       (Vision OCR)
 ```
 
 Each recording is a folder in the recordings directory (Settings → Storage):
@@ -210,6 +219,8 @@ Each recording is a folder in the recordings directory (Settings → Storage):
   system.webm         # them (system-audio tap)
   screen.webm         # optional screen video (with mixed audio)
   live.jsonl          # text made during the call; only until the transcript is written
+  notes.json          # notes typed while recording, and the markers (time, note, still)
+  marker-01.jpg       # the still saved with marker 1, when the screen was recorded
   transcript.json/.md # final transcript (post-diarization, post-polish)
   transcript.raw.json # untouched ASR output, kept before the first polish
   speakers.json       # diarization clusters + voiceprint matches
@@ -262,8 +273,19 @@ screenshots (JPEG, up to 1280 px wide) and the text recognized in them are sent
 to the AI tool along with the transcript, for meetings that have a `screen.webm`.
 A shared screen can show other people's information (chats, documents, emails),
 and that goes along too. The frames live in a temp folder that is deleted
-afterwards, text recognition runs locally, and nothing is sent when the feature
-is off, the meeting has no screen recording, or offline mode is on.
+afterwards, text recognition runs locally, and no screenshot is sent when the
+feature is off, the meeting has no screen recording, or offline mode is on.
+
+**Marker stills are sent with the summary whether screen context is on or
+off.** Pressing _Add marker_ while the screen is recorded saves a still in the
+meeting's folder, and the recording page says so beside the button. When that
+meeting is summarized, its stills (the first 10) and the text recognized in
+them go to the AI tool with the transcript, ahead of any automatic screenshots
+and within the same limit of 10 pictures; they are copied to a temp folder that
+is deleted afterwards. Polish never gets them. Your typed notes and each
+marker's time and note go with the summary as text. In offline mode the stills
+and notes are still saved and nothing is sent. Deleting a meeting, or
+discarding a recording, deletes its stills with it.
 
 **Pairing a phone opens a listener on your Mac.** While at least one phone is
 paired, the app accepts HTTPS requests on port 47913 from your local network. A
