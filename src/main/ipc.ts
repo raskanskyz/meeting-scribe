@@ -21,6 +21,7 @@ import { promisify } from "node:util";
 import { diarizeSidecar, runSidecar } from "./sidecar";
 import { fetchAt, fetchUpcoming } from "./calendar";
 import { ingestAudio } from "./ingest";
+import { registerPhoneIpc } from "./phoneIpc";
 import {
   ensureMultiOutput,
   getOutputVolume,
@@ -575,6 +576,23 @@ export function registerIpc(win: BrowserWindow): void {
     return code;
   }
 
+  const ingestDeps = () => ({
+    recordingsDir: loadSettings().recordingsDir,
+    normalize: normalizeAudio,
+    eventsAt: fetchAt,
+    transcribe: (id: string) => void runTranscription(id),
+  });
+
+  // a paired phone's recordings arrive over Wi-Fi and end in the same place
+  registerPhoneIpc({
+    win,
+    ingest: (req) => ingestAudio(req, ingestDeps()),
+    restoreProtection: () => {
+      if (!win.isDestroyed())
+        win.setContentProtection(loadSettings().hideFromCapture !== false);
+    },
+  });
+
   ipcMain.handle("audio:pick", async (): Promise<string[]> => {
     const picked = await dialog.showOpenDialog(win, {
       title: "Import audio",
@@ -598,15 +616,7 @@ export function registerIpc(win: BrowserWindow): void {
       const out: IngestResult[] = [];
       for (const file of paths) {
         try {
-          const r = await ingestAudio(
-            { file, source: "import" },
-            {
-              recordingsDir: loadSettings().recordingsDir,
-              normalize: normalizeAudio,
-              eventsAt: fetchAt,
-              transcribe: (id) => void runTranscription(id),
-            },
-          );
+          const r = await ingestAudio({ file, source: "import" }, ingestDeps());
           out.push({ file, id: r.id, duplicate: r.duplicate });
         } catch (e) {
           out.push({ file, error: e instanceof Error ? e.message : String(e) });

@@ -310,6 +310,34 @@ export interface IngestResult {
   error?: string;
 }
 
+/** What Settings, Phone shows about phones paired with this Mac. */
+export interface PhoneStatus {
+  /** the receiver accepts connections from phones */
+  listening: boolean;
+  port: number | null;
+  /** why the receiver could not start, in words for the person */
+  error: string | null;
+  /** macOS's firewall answer for this app; "blocked" means Don't Allow was chosen */
+  firewall: "permitted" | "blocked" | "unknown";
+  devices: PhoneDeviceInfo[];
+  pickup: { enabled: boolean; folder: string };
+}
+
+export interface PhoneDeviceInfo {
+  id: string;
+  name: string;
+  /** false until the phone has contacted this Mac with its code */
+  paired: boolean;
+  lastSeenAt: string | null;
+}
+
+/** A pairing code to show: scanned from `svg` or typed from `text`. */
+export interface PhonePairing {
+  text: string;
+  svg: string;
+  deviceId: string;
+}
+
 /** Outcome of re-naming a saved meeting's speakers; `meta` is the updated sidecar meta */
 export interface ReidentifyResult {
   changed: boolean;
