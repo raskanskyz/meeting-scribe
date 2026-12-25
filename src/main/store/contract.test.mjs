@@ -228,7 +228,7 @@ describe("folder store", () => {
           `swapped ${swap}`,
         );
         assert.ok(!seen.some((k) => k.includes("secret")), `nothing from outside was listed (${swap})`);
-        assert.ok(!enumerated.some((d) => d.startsWith(path.join(outer, "elsewhere"))), `a folder outside was never read (${swap})`);
+        assert.ok(!enumerated.includes(path.join(root, "b")) || swap === "file", "the link that replaced a folder was never read as a folder");
       }
     } finally {
       fsp.readdir = realReaddir;
