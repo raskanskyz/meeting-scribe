@@ -639,6 +639,16 @@ test("a recording still being transcribed can have its waiting automatic share s
   fs.writeFileSync(path.join(dir, "transcript.json"), JSON.stringify(SEGMENTS));
   await a.sharing.autoPublish(id); // the transcript lands
   assert.deepEqual(await keys(a.store), []);
+  // Both pressed before the transcript exists is remembered and sent once it does
+  fs.rmSync(path.join(dir, "transcript.json"));
+  fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8")), shareIntent: "both", hasTranscript: false }));
+  const early = await a.sharing.set(id, "both");
+  assert.equal(early.state.intent, "both");
+  assert.equal(early.state.mode, "local");
+  fs.writeFileSync(path.join(dir, "transcript.json"), JSON.stringify(SEGMENTS));
+  await a.sharing.autoPublish(id);
+  assert.equal((await a.sharing.state(id)).mode, "both");
+  assert.equal((await keys(a.store)).filter((k) => k.includes("/digests/")).length, 1);
   const plain = recording(a.recordings, "2026-12-24T09-00-00", { hasTranscript: false });
   fs.rmSync(path.join(plain, "transcript.json"));
   assert.match((await a.sharing.state("2026-12-24T09-00-00")).reason, /transcribed/);

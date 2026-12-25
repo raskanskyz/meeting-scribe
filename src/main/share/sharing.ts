@@ -335,7 +335,16 @@ export function createSharing(env: SharingEnv): Sharing {
         const before = await load(id);
         if (!before.own) throw new Error("Only the person who recorded this meeting can change how it is shared.");
         // a choice made by hand replaces the automatic share a new recording was waiting for
-        if (before.meta.shareIntent && !before.libraryOnly) await patchMeta(before.dir, (m) => delete m.shareIntent);
+        if (before.meta.shareIntent && !before.libraryOnly) {
+          const transcribed = before.meta.hasTranscript || (await fsp.stat(path.join(before.dir, "transcript.json")).catch(() => null));
+          if (!transcribed && mode !== "local") {
+            // nothing can be published yet: the choice becomes the wanted mode, sent when the transcript lands
+            await patchMeta(before.dir, (m) => (m.shareIntent = mode));
+            env.changed();
+            return { id, state: await stateOf(id) };
+          }
+          await patchMeta(before.dir, (m) => delete m.shareIntent);
+        }
         const current: SharingMode = before.meta.sharing ?? "local";
         if (mode === current) return { id, state: await stateOf(id) };
         const inLibrary = (stem: string) => sharedId(keysFor(stem, writer()).folder);
