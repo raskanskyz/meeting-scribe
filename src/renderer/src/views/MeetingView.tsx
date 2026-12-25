@@ -8,6 +8,7 @@ import { currentPlaces } from "../places";
 import { speakerLabel, TRACK_NAME } from "../speakerLabel";
 import { processingSteps, type StepPlan, type StepRun } from "../steps";
 import { textDir } from "../textDir";
+import Tick from "../components/Tick";
 import MeetingPlayer, {
   type PlayerHandle,
   type RibbonSpan,
@@ -36,6 +37,9 @@ interface Props {
   run?: StepRun;
   /** the optional steps the settings would run now */
   plan: StepPlan;
+  /** bumped when an action item of any meeting was ticked or opened again */
+  ticks: number;
+  onActionDone: (index: number, text: string, done: boolean) => void;
   onGenerate: () => void;
   onLint: () => void;
   onRename: (title: string) => void;
@@ -62,6 +66,8 @@ export default function MeetingView({
   progress,
   run,
   plan,
+  ticks,
+  onActionDone,
   onGenerate,
   onLint,
   onRename,
@@ -97,9 +103,19 @@ export default function MeetingView({
   useEffect(() => {
     api.getTranscriptSegments(rec.id).then(setSegs);
     api.getSpeakers(rec.id).then(setSpeakers);
-    api.getSummary(rec.id).then(setSummary);
     api.providerStatus().then(setAi);
   }, [rec.id, job, progress?.phase]);
+
+  // The summary is also read again after a tick, which the list beside this
+  // page can make too. Only the newest read is shown: two quick ticks start
+  // two reads, and the first can come back last.
+  useEffect(() => {
+    let live = true;
+    api.getSummary(rec.id).then((s) => live && setSummary(s));
+    return () => {
+      live = false;
+    };
+  }, [rec.id, job, progress?.phase, ticks]);
 
   const generating = job === "summary";
   const linting = job === "lint";
@@ -422,13 +438,24 @@ export default function MeetingView({
                       {sectionHead("action", "Action items")}
                       <ul className="list acts">
                         {summary.actionItems.map((a, i) => (
-                          <li key={i} dir={textDir(a.text)}>
-                            {a.owner && (
-                              <b>
-                                <bdi>{labelOf(a.owner)}</bdi>{" "}
-                              </b>
-                            )}
-                            {a.text}
+                          <li
+                            key={i}
+                            dir={textDir(a.text)}
+                            className={a.doneAt ? "done" : undefined}
+                          >
+                            <Tick
+                              done={Boolean(a.doneAt)}
+                              label={a.text}
+                              onChange={(done) => onActionDone(i, a.text, done)}
+                            />
+                            <span>
+                              {a.owner && (
+                                <b>
+                                  <bdi>{labelOf(a.owner)}</bdi>{" "}
+                                </b>
+                              )}
+                              {a.text}
+                            </span>
                           </li>
                         ))}
                       </ul>

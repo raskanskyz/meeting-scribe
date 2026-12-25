@@ -146,6 +146,15 @@ const api = {
     ipcRenderer.invoke("summary:get", id),
   generateSummary: (id: string): Promise<SummaryResult> =>
     ipcRenderer.invoke("summary:generate", id),
+  /** tick the action item showing `text` at `index` off, or open it again;
+   *  resolves to the summary as saved now */
+  setActionDone: (
+    id: string,
+    index: number,
+    text: string,
+    done: boolean,
+  ): Promise<MeetingSummary | null> =>
+    ipcRenderer.invoke("summary:actionDone", id, index, text, done),
 
   getSpeakers: (id: string): Promise<SpeakerInfo[]> =>
     ipcRenderer.invoke("speakers:get", id),

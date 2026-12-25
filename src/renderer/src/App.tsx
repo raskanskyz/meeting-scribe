@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import {
   DIARIZE_MODEL,
+  type ActionItem,
   type AudioSetupStatus,
   type CalendarResult,
   type DownloadProgress,
@@ -43,6 +44,10 @@ export default function App() {
   const [snippets, setSnippets] = useState<Record<string, string | null>>(
     {},
   );
+  // each transcribed meeting's action items, for the open list across meetings
+  const [actions, setActions] = useState<Record<string, ActionItem[]>>({});
+  // bumped after a tick is saved, so the open meeting reads its summary again
+  const [ticks, setTicks] = useState(0);
   const [calendar, setCalendar] = useState<CalendarResult | null>(null);
   const [sheet, setSheet] = useState<SettingsGroup | null>(null);
   const sidebar = useRef<SidebarHandle>(null);
@@ -166,6 +171,7 @@ export default function App() {
       pickedFirst.current = false;
       snippetsRead.current = new Set();
       setSnippets({});
+      setActions({});
       setOpenId(null);
       setRecs(null);
     }
@@ -212,9 +218,25 @@ export default function App() {
         setSnippets((prev) =>
           prev[r.id] === text ? prev : { ...prev, [r.id]: text },
         );
+        setActions((prev) => ({
+          ...prev,
+          [r.id]: summary?.actionItems ?? [],
+        }));
       }
     })();
   }, [recs, snippetEpoch]);
+
+  const setActionDone = useCallback(
+    async (id: string, index: number, text: string, done: boolean) => {
+      const folder = folderRead.current;
+      const summary = await api.setActionDone(id, index, text, done);
+      if (folder !== folderRead.current) return;
+      if (summary)
+        setActions((prev) => ({ ...prev, [id]: summary.actionItems }));
+      setTicks((n) => n + 1);
+    },
+    [],
+  );
 
   const refreshCalendar = useCallback(
     () => api.upcomingMeetings(24).then(setCalendar),
@@ -628,6 +650,8 @@ export default function App() {
           setPage("meeting");
         }}
         snippets={snippets}
+        actions={actions}
+        onActionDone={setActionDone}
         progress={txProgress}
         runs={txRuns}
         plan={plan}
@@ -702,6 +726,10 @@ export default function App() {
             progress={txProgress[openRec.id]}
             run={txRuns[openRec.id]}
             plan={plan}
+            ticks={ticks}
+            onActionDone={(index, text, done) =>
+              setActionDone(openRec.id, index, text, done)
+            }
             onGenerate={() => runAiJob(openRec.id, "summary")}
             onLint={() => runAiJob(openRec.id, "lint")}
             onRename={(next) => rename(openRec.id, next)}

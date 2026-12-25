@@ -31,6 +31,7 @@ import { validateHfToken } from "./hf";
 import { setTrayCallSilent, setTrayRecording } from "./tray";
 import { setCaptureRecording } from "./captureStatus";
 import { recordingFolder } from "./recordingFolder";
+import { readSummary, saveSummary, setActionDone } from "./actionItems";
 import { collectScreenContext, type ScreenContext } from "./screenContext";
 import {
   buildTranscriptMd,
@@ -227,11 +228,7 @@ async function summarizeAndSave(
         screen: sc,
       }),
     );
-    await fsp.writeFile(
-      path.join(dir, "summary.json"),
-      JSON.stringify(summary, null, 2),
-    );
-    return { summary };
+    return { summary: await saveSummary(dir, summary) };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
@@ -1126,9 +1123,21 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "summary:get",
     (_e, id: string): Promise<MeetingSummary | null> =>
-      readJson<MeetingSummary>(
-        path.join(loadSettings().recordingsDir, id, "summary.json"),
-      ),
+      readSummary(path.join(loadSettings().recordingsDir, id)),
+  );
+
+  ipcMain.handle(
+    "summary:actionDone",
+    async (
+      _e,
+      id: string,
+      index: number,
+      text: string,
+      done: boolean,
+    ): Promise<MeetingSummary | null> => {
+      const dir = recordingFolder(loadSettings().recordingsDir, id);
+      return dir ? setActionDone(dir, index, text, done) : null;
+    },
   );
 
   ipcMain.handle(

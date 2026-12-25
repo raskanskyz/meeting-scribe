@@ -98,6 +98,8 @@ export interface TranscriptSegment {
 export interface ActionItem {
   owner: string | null;
   text: string;
+  /** ISO timestamp the item was ticked off; absent while it is open */
+  doneAt?: string;
 }
 
 export interface MeetingSummary {

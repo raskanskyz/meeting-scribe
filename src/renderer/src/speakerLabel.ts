@@ -25,6 +25,12 @@ export function speakerLabel(speaker: string, cluster?: string): string {
   return speaker;
 }
 
+/** Whether a stored speaker names a person: not a track, and not the
+ *  numbered stand-in of a voice nobody has named. */
+export function isPerson(speaker: string): boolean {
+  return speaker !== "Me" && speaker !== "Them" && !PLACEHOLDER.test(speaker);
+}
+
 /**
  * The names for a meeting's row in the list, from its saved roster.
  *

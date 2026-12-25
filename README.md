@@ -10,6 +10,8 @@ The screenshots below use made-up demo data.
 
 ![The same meeting further down: speaker timeline and transcript, in the dark appearance](docs/screenshots/meeting-dark.png)
 
+![The Actions tab: the open action items of every meeting grouped by person, beside a meeting with two items ticked off](docs/screenshots/actions.png)
+
 ![Recording: the timer with the microphone, call audio and screen tracks](docs/screenshots/record.png)
 
 ![Settings: the Recording group of the grouped settings](docs/screenshots/settings.png)
@@ -65,6 +67,11 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   installed does not mean signed in. Adding another tool is one adapter file in
   `src/main/providers/`. _Copy folder path_ copies the meeting's folder
   (transcript + summary) as an absolute path, handy for pointing an agent at it.
+- **Action items you can tick off** - each action item in a summary has a
+  checkbox, and its tick is saved with the meeting. The **Actions** tab above
+  the meeting list shows the open items of every meeting, grouped by person,
+  each with a link to its meeting. Regenerating a summary keeps the ticks of
+  items whose words did not change.
 - **Screen context (opt-in, off by default)** - polish and summaries can also
   use up to 10 screenshots of the screen recording, taken when the picture
   changed, plus the text read from them on-device with Apple Vision. Turn it on
@@ -113,7 +120,7 @@ npm run package:share  # zip with DMG + INSTALL.txt for sharing with peers (unsi
 `npm test` does not run the tests under `tests/`. Run those separately:
 
 ```bash
-node tests/download.test.ts          # likewise days.test.ts, media.test.ts, places.test.ts, speakerLabel.test.ts, steps.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
+node tests/download.test.ts          # likewise days.test.ts, media.test.ts, openActions.test.ts, places.test.ts, speakerLabel.test.ts, steps.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
 uv run --with numpy python tests/test_mic_speakers.py   # likewise test_mlx_vad.py
 ```
 
@@ -143,7 +150,7 @@ Each recording is a folder in the recordings directory (Settings → Storage):
   transcript.json/.md # final transcript (post-diarization, post-polish)
   transcript.raw.json # untouched ASR output, kept before the first polish
   speakers.json       # diarization clusters + voiceprint matches
-  summary.json        # Claude summary
+  summary.json        # Claude summary, with the time each ticked action item was ticked off
   meta.json           # title, duration, attendees, timestamps
 ```
 

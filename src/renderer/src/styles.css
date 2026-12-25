@@ -193,6 +193,24 @@ kbd {
   opacity: 0.75;
 }
 
+.chk {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1.5px var(--ft);
+  color: transparent;
+}
+.chk.on,
+.chk.on:hover:not(:disabled) {
+  background: var(--acc);
+  box-shadow: none;
+  color: var(--onacc);
+}
+
 .tg {
   position: relative;
   flex: none;
@@ -465,6 +483,7 @@ kbd {
 .brand button,
 .search,
 .newrec,
+.modes,
 .side-scroll,
 .side-foot {
   -webkit-app-region: no-drag;
@@ -559,6 +578,37 @@ kbd {
   font-size: 12px;
 }
 
+.modes {
+  display: flex;
+  gap: 16px;
+  margin: 4px 2px 0;
+  border-bottom: 1px solid var(--ln);
+}
+.modes button {
+  height: auto;
+  margin-bottom: -1px;
+  padding: 0 0 7px;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--dm);
+  font: 400 12.5px var(--sans);
+}
+.modes button:hover:not(:disabled) {
+  background: none;
+  color: var(--tx);
+}
+.modes button.on {
+  border-bottom-color: var(--acc);
+  color: var(--tx);
+  font-weight: 600;
+}
+.modes em {
+  color: var(--ft);
+  font-style: normal;
+  font-weight: 400;
+}
+
 .side-scroll {
   flex: 1;
   min-height: 0;
@@ -588,6 +638,35 @@ kbd {
 .side-more {
   margin: 2px 8px 0;
   font-size: 12px;
+}
+
+.arow {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.arow .chk {
+  margin-top: 1px;
+}
+.arow-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.arow.done .arow-text > span {
+  color: var(--ft);
+  text-decoration: line-through;
+}
+.arow .link {
+  /* at the row's start edge whatever direction its own title reads in */
+  align-self: flex-start;
+  font-size: 11.5px;
 }
 
 .up {
@@ -876,13 +955,21 @@ input.title-input:focus {
   inset-inline-start: 0;
   color: var(--ft);
 }
+.list.acts li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-inline-start: 0;
+}
 .list.acts li::before {
-  content: "";
-  top: 12px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--acc);
+  content: none;
+}
+.list.acts .chk {
+  margin-top: 3px;
+}
+.list.acts li.done > span {
+  color: var(--ft);
+  text-decoration: line-through;
 }
 .sum-meta {
   display: flex;

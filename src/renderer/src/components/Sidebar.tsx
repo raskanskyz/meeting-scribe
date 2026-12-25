@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   ChevronDown,
   MoreHorizontal,
@@ -24,6 +25,7 @@ import {
   startedAt,
 } from "../days";
 import { langName } from "../fmt";
+import { actionKey, openActions, openCount } from "../openActions";
 import { currentPlaces } from "../places";
 import { rosterLabels } from "../speakerLabel";
 import {
@@ -34,10 +36,12 @@ import {
 } from "../steps";
 import { textDir } from "../textDir";
 import { eventPeople, provider, startsIn } from "../upcoming";
+import Tick from "./Tick";
 import Toggle from "./Toggle";
 import type { AiJobType } from "../aiJobs";
 import type { SettingsGroup } from "../views/SettingsSheet";
 import type {
+  ActionItem,
   AudioSetupStatus,
   CalendarEvent,
   CalendarResult,
@@ -57,6 +61,14 @@ interface Props {
   /** first sentence of each meeting's summary, by recording id; null when
    *  the meeting has no summary */
   snippets: Record<string, string | null>;
+  /** each meeting's action items as its summary saves them, by recording id */
+  actions: Record<string, ActionItem[]>;
+  onActionDone: (
+    id: string,
+    index: number,
+    text: string,
+    done: boolean,
+  ) => void;
   progress: Record<string, TranscribeProgress>;
   /** what is known of each running job's optional steps, by recording id */
   runs: Record<string, StepRun>;
@@ -91,6 +103,7 @@ export interface SidebarHandle {
   showUpcoming: () => void;
 }
 
+type Mode = "meetings" | "actions";
 type Range = "7d" | "30d" | "90d" | "all" | "custom";
 type Status = "all" | "done" | "todo";
 
@@ -115,6 +128,8 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     activeId,
     onOpen,
     snippets,
+    actions,
+    onActionDone,
     progress,
     runs,
     plan,
@@ -142,6 +157,10 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
   ref,
 ) {
   const [query, setQuery] = useState("");
+  const [mode, setMode] = useState<Mode>("meetings");
+  // rows ticked in the open list since it was shown: they stay, struck
+  // through, until the list is left, so a slip can be undone where it was made
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [status, setStatus] = useState<Status>("all");
   // date window; recent meetings are what you almost always want
   const [range, setRange] = useState<Range>("7d");
@@ -158,10 +177,20 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
   const upcomingRef = useRef<HTMLDivElement>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
 
+  const showMode = (next: Mode) => {
+    setMode(next);
+    setTicked(new Set());
+  };
+
   useImperativeHandle(ref, () => ({
     focusSearch: () => searchRef.current?.focus(),
     showUpcoming: () => {
-      setAllUpcoming(true);
+      // Up next is part of the Meetings list, and must be on screen before
+      // it can be scrolled to and focused
+      flushSync(() => {
+        showMode("meetings");
+        setAllUpcoming(true);
+      });
       upcomingRef.current?.scrollIntoView({ block: "start" });
       upcomingRef.current?.querySelector<HTMLElement>("button")?.focus();
     },
@@ -266,6 +295,19 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     });
   }, [recs, query, status, range, fromDate, toDate]);
 
+  const open = useMemo(() => openCount(recs ?? [], actions), [recs, actions]);
+  const groups = useMemo(
+    () =>
+      mode === "actions"
+        ? openActions(recs ?? [], actions, {
+            me: settings.ownerName,
+            query,
+            keep: ticked,
+          })
+        : [],
+    [mode, recs, actions, settings.ownerName, query, ticked],
+  );
+
   const refreshCalendar = async () => {
     setCalBusy(true);
     await onRefreshCalendar();
@@ -303,7 +345,11 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
           <input
             ref={searchRef}
             type="search"
-            placeholder="Search meetings and people"
+            placeholder={
+              mode === "actions"
+                ? "Search open action items"
+                : "Search meetings and people"
+            }
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -398,9 +444,85 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
             </div>
           )}
         </div>
+
+        <div className="modes" role="group" aria-label="Show">
+          <button
+            className={mode === "meetings" ? "on" : undefined}
+            aria-pressed={mode === "meetings"}
+            onClick={() => showMode("meetings")}
+          >
+            Meetings
+          </button>
+          <button
+            className={mode === "actions" ? "on" : undefined}
+            aria-pressed={mode === "actions"}
+            title="Open action items across all meetings"
+            onClick={() => showMode("actions")}
+          >
+            Actions
+            {open > 0 && (
+              <>
+                {" "}
+                <em>{open}</em>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
-      <div className="side-scroll">
+      {mode === "actions" && (
+        <div className="side-scroll">
+          <section aria-label="Open action items">
+            {recs !== null && groups.length === 0 && (
+              <p className="side-note">
+                {query.trim()
+                  ? `No open action item matches “${query}”.`
+                  : "No open action items. Items from meeting summaries are listed here until they are ticked off."}
+              </p>
+            )}
+            {groups.map((g) => (
+              <div key={g.owner ?? ""}>
+                <p className="sec-h">
+                  <bdi>{g.owner ?? "Unassigned"}</bdi>
+                </p>
+                {g.items.map((a) => (
+                  <div
+                    className={a.done ? "arow done" : "arow"}
+                    key={actionKey(a.id, a.index)}
+                    dir={textDir(a.text)}
+                  >
+                    <Tick
+                      done={a.done}
+                      label={a.text}
+                      onChange={(done) => {
+                        if (done)
+                          setTicked((prev) =>
+                            new Set(prev).add(actionKey(a.id, a.index)),
+                          );
+                        onActionDone(a.id, a.index, a.text, done);
+                      }}
+                    />
+                    <span className="arow-text">
+                      <span>{a.text}</span>
+                      <button
+                        className="link"
+                        dir={textDir(a.title)}
+                        title="Open this meeting"
+                        onClick={() => onOpen(a.id)}
+                      >
+                        {a.title}
+                      </button>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </section>
+        </div>
+      )}
+
+      {/* hidden, not removed: the list keeps its place and an open rename */}
+      <div className="side-scroll" hidden={mode !== "meetings"}>
         <section ref={upcomingRef} aria-label="Up next">
           <div className="sec-row">
             <p className="sec-h">Up next</p>
