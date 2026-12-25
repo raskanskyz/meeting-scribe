@@ -879,7 +879,6 @@ mark {
 }
 
 .main {
-  position: relative;
   grid-row: 2;
   display: flex;
   flex-direction: column;
@@ -2087,14 +2086,15 @@ input.title-input:focus-visible,
 }
 
 .import-note {
-  position: absolute;
-  top: 12px;
-  left: 50%;
-  z-index: 20;
+  /* in the column's flow, so it pushes the page down instead of covering the
+     meeting's title line */
+  flex: none;
+  align-self: center;
   display: flex;
   align-items: center;
   gap: 14px;
   max-width: min(640px, calc(100% - 48px));
+  margin-top: 12px;
   padding: 8px 14px;
   border-radius: var(--r);
   background: var(--pn2);
@@ -2103,7 +2103,6 @@ input.title-input:focus-visible,
     0 6px 18px var(--shade);
   color: var(--tx);
   font-size: 13px;
-  transform: translateX(-50%);
 }
 .import-note.error {
   box-shadow:
