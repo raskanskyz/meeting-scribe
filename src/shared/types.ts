@@ -268,6 +268,12 @@ export type RecordingSource = "mac" | "phone" | "import";
 /** the sources ingestAudio accepts - anything not captured on this Mac */
 export type IngestSource = Exclude<RecordingSource, "mac">;
 
+/** what a discard could not delete, so the person can remove it by hand */
+export interface DiscardLeftover {
+  folder: string;
+  reason: string;
+}
+
 export interface RecordingMeta {
   id: string;
   title: string;

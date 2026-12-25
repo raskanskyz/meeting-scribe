@@ -438,7 +438,11 @@ export default function App() {
       confirmLabel: "Discard",
     });
     if (!ok) return;
-    await recorder.discard();
+    const left = await recorder.discard();
+    setRecError(left ?? "");
+    // the warning lives on the recording page; a discard from the bar on
+    // another page would otherwise leave the audio behind unannounced
+    if (left) setPage("recording");
     setTitle("");
     setInvitees([]);
   }, [recorder]);
