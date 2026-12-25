@@ -20,6 +20,9 @@ import java.io.File
 class RecorderPipelineTest {
     private val ctx = Support.context
 
+    /** The probe samples its recorded time every 100 ms, so the value read after a kill can trail the file by that much plus scheduling. */
+    private val PROGRESS_LAG_MS = 500
+
     @Test fun wav_becomes_ogg_opus_mono_that_the_platform_decodes() {
         val wav = Support.speechWav()
         val out = File(ctx.cacheDir, "pipeline.ogg").apply { delete() }
@@ -54,7 +57,7 @@ class RecorderPipelineTest {
         val recordedAtKill = File(out.path + ".ms").readText().trim().toLong()
         assertTrue("recorded only $recordedAtKill ms before the kill", recordedAtKill >= 4_000)
         // The README says a killed file is readable to within two seconds of the kill.
-        assertTrue("$recordedAtKill ms recorded but only ${d.durationMs} ms survived", d.durationMs >= recordedAtKill - 2_000 && d.durationMs <= recordedAtKill + 200)
+        assertTrue("$recordedAtKill ms recorded but only ${d.durationMs} ms survived", d.durationMs >= recordedAtKill - 2_000 && d.durationMs <= recordedAtKill + PROGRESS_LAG_MS)
         val seen = app.meetingscribe.phone.ogg.OggScan.read(out)
         assertEquals("OggScan and the platform decoder disagree on the length", d.durationMs.toDouble(), seen.durationMs.toDouble(), 100.0)
         assertTrue(d.rms > 300)
@@ -70,7 +73,7 @@ class RecorderPipelineTest {
         val back = repo.get(r.id)!!
         assertEquals(State.WAITING, back.state)
         val recordedAtKill = File(out.path + ".ms").readText().trim().toLong()
-        assertTrue("recorded $recordedAtKill ms, finalised as ${back.durationMs}", back.durationMs >= recordedAtKill - 2_000 && back.durationMs <= recordedAtKill + 200)
+        assertTrue("recorded $recordedAtKill ms, finalised as ${back.durationMs}", back.durationMs >= recordedAtKill - 2_000 && back.durationMs <= recordedAtKill + PROGRESS_LAG_MS)
         assertTrue(back.interrupted)
     }
 }
