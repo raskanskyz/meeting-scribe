@@ -33,6 +33,8 @@ import { audioEnsure, audioStatus, captureMode } from "./audiosetup";
 import { validateHfToken } from "./hf";
 import { setTrayCallSilent, setTrayRecording } from "./tray";
 import { setCaptureRecording } from "./captureStatus";
+import { createLiveTranscriber, liveTranscriptionWanted } from "./liveTranscribe";
+import { machineIsHot } from "./powerState";
 import {
   recordingFolder,
   removeSessionFolder,
@@ -94,6 +96,7 @@ const DEFAULT_SETTINGS: Settings = {
   lintTranscripts: true,
   autoSummarize: true,
   offlineMode: false,
+  transcribeDuringCall: true,
   screenContext: false,
   deleteAudioWhenDone: false,
   onboardedAt: "",
@@ -413,6 +416,16 @@ export function registerIpc(win: BrowserWindow): void {
       win.setTitle(rec ? "● Recording - Meeting Scribe" : "Meeting Scribe");
   };
 
+  // Transcription during the call: one sidecar per recording, started with it
+  // and ended at Stop, Discard, quit, Offline mode or the switch going off.
+  const live = createLiveTranscriber({
+    spawn: (args, onEvent) =>
+      runSidecar(args, onEvent, sidecarEnv(loadSettings()), "live.py", true),
+    hot: machineIsHot,
+    log: (message) => console.warn(message),
+  });
+  app.on("before-quit", () => void live.stop());
+
   // best-effort AI polish + summary after batch transcription; a provider
   // failure must never fail the transcription itself
   async function aiPost(id: string, recDir: string): Promise<void> {
@@ -531,6 +544,7 @@ export function registerIpc(win: BrowserWindow): void {
   async function runTranscription(
     id: string,
     language?: string,
+    opts?: { reuseLive?: boolean },
   ): Promise<number> {
     const s = loadSettings();
     const lang = language || s.language;
@@ -578,6 +592,9 @@ export function registerIpc(win: BrowserWindow): void {
       lang,
     ];
     args.push("--engine", modelEngine(model));
+    // only the transcription that follows Stop takes text made during the call;
+    // Re-transcribe always starts from the audio
+    if (opts?.reuseLive && modelEngine(model) === "mlx") args.push("--reuse-live");
     // the Nemotron helper downloads its model on first use, so offline mode
     // diarizes only once that model is already on disk
     if (s.diarize && (!s.offlineMode || diarizeModelReady())) {
@@ -685,6 +702,7 @@ export function registerIpc(win: BrowserWindow): void {
     const next = await saveSettings(patch);
     if ("appearance" in patch)
       nativeTheme.themeSource = themeSource(next.appearance);
+    if (next.offlineMode || !next.transcribeDuringCall) await live.stop();
     if ("hideFromCapture" in patch) {
       if (!win.isDestroyed()) win.setContentProtection(!!next.hideFromCapture);
       showRecIndicators(!!next.hideFromCapture);
@@ -912,6 +930,17 @@ export function registerIpc(win: BrowserWindow): void {
     closedSessions.delete(id);
     await fsp.mkdir(path.join(s.recordingsDir, id), { recursive: true });
 
+    const model = modelFor(s, s.language);
+    if (liveTranscriptionWanted(s, model, isDownloaded(model)))
+      live.start([
+        "--dir",
+        path.join(s.recordingsDir, id),
+        "--model-dir",
+        modelDirFor(model),
+        "--language",
+        s.language,
+      ]);
+
     markRecording(true);
     return { id, mode };
   });
@@ -925,6 +954,7 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "rec:abort",
     async (_e, id: string): Promise<KeptFolder | null> => {
+      await live.stop();
       markRecording(false);
       await restoreOutputDevice();
       await closeStreams(id);
@@ -959,6 +989,7 @@ export function registerIpc(win: BrowserWindow): void {
       id: string,
       meta: Omit<RecordingMeta, "id" | "hasTranscript">,
     ): Promise<FinishResult> => {
+      await live.stop();
       const initial = share.initialSharing();
       // the folder name is the start time; createdAt is when Stop was pressed
       const startedAt = new Date(id.replace(/T(\d{2})-(\d{2})-(\d{2})$/, "T$1:$2:$3") + "Z");
@@ -986,7 +1017,7 @@ export function registerIpc(win: BrowserWindow): void {
         markRecording(false);
       }
 
-      void runTranscription(id);
+      void runTranscription(id, undefined, { reuseLive: true });
       return { saved: full };
     },
   );

@@ -345,6 +345,28 @@ export default function SettingsSheet({
                   }
                 />
               </div>
+
+              <div className="field">
+                <label className="check">
+                  <Toggle
+                    on={settings.transcribeDuringCall && !settings.offlineMode}
+                    disabled={settings.offlineMode}
+                    onChange={(on) => save({ transcribeDuringCall: on })}
+                    label="Transcribe during the call"
+                  />
+                  <span>Transcribe during the call</span>
+                </label>
+                <p className="hint">
+                  While you record, this Mac transcribes each stretch of speech
+                  as it ends, so processing after you stop is shorter - about 3
+                  minutes less for a 30-minute call. It uses the Mac's GPU for
+                  roughly a tenth of the call, waits while the Mac is hot or in
+                  Low Power Mode, and changes nothing in the recording. Off
+                  means the Mac only records until you stop. Not used in
+                  offline mode, or with a model that runs on the CPU. Applies to
+                  the next recording.
+                </p>
+              </div>
             </>
           )}
 

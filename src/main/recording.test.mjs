@@ -2,22 +2,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRequire } from "node:module";
-import vm from "node:vm";
 import { test } from "node:test";
-import ts from "typescript";
 import { modelEngine } from "../shared/types.ts";
 import * as recordingFolder from "./recordingFolder.ts";
 import * as ingest from "./ingest.ts";
 import * as linking from "./share/linking.ts";
 import { createSharing } from "./share/sharing.ts";
 import * as standInIndex from "./standInIndex.ts";
-
-const require = createRequire(import.meta.url);
+import { loadTs } from "./loadTs.mjs";
 
 // Execute the actual IPC handlers with real recording files, replacing only
 // Electron and external services so this runs without devices, a GPU or models.
-function recordingApp(t, model) {
+function recordingApp(t, model, settings = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "recording-ipc-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const recordingsDir = path.join(root, "recordings");
@@ -27,17 +23,19 @@ function recordingApp(t, model) {
     modelEngine(model) === "mlx" ? "weights.safetensors" : "model.bin"), "");
   fs.writeFileSync(path.join(root, "settings.json"), JSON.stringify({
     recordingsDir, activeModel: model, language: "he", diarize: false,
-    offlineMode: true, liveTranscription: true,
+    offlineMode: true, liveTranscription: true, ...settings,
   }));
   const handlers = new Map();
   const calls = [];
   const events = [];
   const captureStates = [];
+  const liveRuns = [];
+  const order = [];
   let complete;
   const finished = new Promise((resolve) => { complete = resolve; });
   const mocks = {
     electron: {
-      app: { getPath: () => root },
+      app: { getPath: () => root, on: () => {} },
       ipcMain: { handle: (name, fn) => handlers.set(name, fn), on: () => {} },
     },
     "./audiosetup": { captureMode: () => "loopback" },
@@ -45,7 +43,20 @@ function recordingApp(t, model) {
     "./captureStatus": { setCaptureRecording: (rec) => captureStates.push(rec) },
     // opens a network listener when a phone is paired; none is in these tests
     "./phoneIpc": { registerPhoneIpc: () => {} },
-    "./sidecar": { runSidecar: (args) => {
+    "./powerState": { machineIsHot: async () => false },
+    "./liveTranscribe": loadTs("./liveTranscribe.ts", { "../shared/types": { modelEngine } }),
+    "./sidecar": { runSidecar: (args, _onEvent, _env, script, interactive) => {
+      if (script === "live.py") {
+        // the in-call sidecar: stays up until cancelled, then exits like a killed process
+        let exit;
+        const run = { args, interactive, cancelled: false, sent: [],
+          promise: new Promise((resolve) => { exit = resolve; }) };
+        run.cancel = () => { run.cancelled = true; setTimeout(() => { order.push("live exited"); exit(143); }, 5); };
+        run.send = (m) => run.sent.push(m);
+        liveRuns.push(run);
+        return run;
+      }
+      order.push("transcribe started");
       calls.push(args);
       // The batch job must see flushed audio and persisted recording metadata.
       const dir = args[args.indexOf("--dir") + 1];
@@ -70,22 +81,14 @@ function recordingApp(t, model) {
     },
     "./standInIndex": standInIndex,
   };
-  const module = { exports: {} };
-  const source = fs.readFileSync(new URL("./ipc.ts", import.meta.url), "utf8");
-  const js = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  vm.runInNewContext(js, {
-    module, exports: module.exports, Buffer, console, setTimeout, clearTimeout,
-    require: (id) => id.startsWith("node:") ? require(id) : mocks[id] ?? {},
-  });
+  const module = { exports: loadTs("./ipc.ts", mocks) };
   module.exports.registerIpc({
     isDestroyed: () => false, setTitle: () => {}, setProgressBar: () => {},
     webContents: { send: (channel, payload) => events.push({ channel, ...payload }) },
   });
   return {
     invoke: (name, ...args) => handlers.get(name)(null, ...args),
-    recordingsDir, calls, events, complete, captureStates,
+    recordingsDir, calls, events, complete, captureStates, liveRuns, order,
   };
 }
 
@@ -218,3 +221,91 @@ for (const [source, flagged] of [["phone", true], ["import", true], ["mac", fals
     app.complete(0);
   });
 }
+
+// Source: MES-38's plan, part 1 (transcribe during the call) and part 3 (reuse
+// after Stop). Pull request 10's idle recording stays for the switch off, for
+// Offline mode and for models the in-call sidecar is not measured on.
+const MLX = "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx";
+const online = { offlineMode: false, transcribeDuringCall: true };
+
+test("a recording with the switch on follows its folder and stops before the step after Stop", async (t) => {
+  const app = recordingApp(t, MLX, online);
+  const { id } = await app.invoke("rec:begin");
+  assert.equal(app.liveRuns.length, 1);
+  const [run] = app.liveRuns;
+  const dir = path.join(app.recordingsDir, id);
+  assert.equal(run.interactive, true);
+  assert.equal(run.args[run.args.indexOf("--dir") + 1], dir);
+  assert.equal(path.basename(run.args[run.args.indexOf("--model-dir") + 1]), MLX.replace("/", "__"));
+  assert.equal(run.args[run.args.indexOf("--language") + 1], "he");
+  assert.equal(app.calls.length, 0);
+
+  await app.invoke("rec:append", id, "mic", Buffer.from("audio"));
+  await app.invoke("rec:finish", id, {
+    title: "Meeting", createdAt: new Date().toISOString(), durationSec: 3, tracks: ["mic"],
+  });
+  assert.equal(run.cancelled, true);
+  // nothing may still append to live.jsonl or hold the GPU when the step after Stop starts
+  assert.deepEqual(app.order, ["live exited", "transcribe started"]);
+  assert.ok(app.calls[0].includes("--reuse-live"));
+});
+
+for (const [why, model, settings] of [
+  ["the switch is off", MLX, { ...online, transcribeDuringCall: false }],
+  ["Offline mode is on", MLX, { ...online, offlineMode: true }],
+  ["the model runs on the CPU engine", "ivrit-ai/whisper-large-v3-turbo-ct2", online],
+]) {
+  test(`nothing is transcribed during the call when ${why}`, async (t) => {
+    const app = recordingApp(t, model, settings);
+    const { id } = await app.invoke("rec:begin");
+    await app.invoke("rec:append", id, "mic", Buffer.from("audio"));
+    await app.invoke("rec:finish", id, {
+      title: "Meeting", createdAt: new Date().toISOString(), durationSec: 3, tracks: ["mic"],
+    });
+    assert.equal(app.liveRuns.length, 0);
+    assert.equal(app.calls.length, 1);
+  });
+}
+
+test("a model that is not downloaded gets no transcription during the call", async (t) => {
+  const app = recordingApp(t, MLX, { ...online, language: "en", modelMap: { en: "mlx-community/not-downloaded" } });
+  await app.invoke("rec:begin");
+  assert.equal(app.liveRuns.length, 0);
+});
+
+test("discarding a recording ends the in-call transcriber and deletes the take", async (t) => {
+  const app = recordingApp(t, MLX, online);
+  const { id } = await app.invoke("rec:begin");
+  await app.invoke("rec:append", id, "mic", Buffer.from("audio"));
+  fs.writeFileSync(path.join(app.recordingsDir, id, "live.jsonl"), "{}\n");
+  await app.invoke("rec:abort", id);
+  assert.equal(app.liveRuns[0].cancelled, true);
+  assert.equal(fs.existsSync(path.join(app.recordingsDir, id)), false);
+  assert.equal(app.calls.length, 0);
+});
+
+test("turning Offline mode on during a call stops the in-call transcriber but not the recording", async (t) => {
+  const app = recordingApp(t, MLX, online);
+  const { id } = await app.invoke("rec:begin");
+  await app.invoke("settings:set", { offlineMode: true });
+  assert.equal(app.liveRuns[0].cancelled, true);
+  await app.invoke("rec:append", id, "mic", Buffer.from("audio"));
+  await app.invoke("rec:finish", id, {
+    title: "Meeting", createdAt: new Date().toISOString(), durationSec: 3, tracks: ["mic"],
+  });
+  assert.equal(fs.readFileSync(path.join(app.recordingsDir, id, "mic.webm"), "utf8"), "audio");
+});
+
+test("Re-transcribe never takes text from a call", async (t) => {
+  const app = recordingApp(t, MLX);
+  const id = "2026-12-25T09-00-00";
+  const dir = path.join(app.recordingsDir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "mic.webm"), "audio");
+  fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({
+    id, title: "Meeting", createdAt: "2026-12-25T09:00:00.000Z", durationSec: 60, tracks: ["mic"],
+  }));
+  void app.invoke("transcribe:start", id);
+  assert.equal(app.calls[0].includes("--reuse-live"), false);
+  app.complete(0);
+});

@@ -14,6 +14,7 @@ Commands:
   download   --repo <hf-repo> --dest <dir>
   transcribe --dir <recording-dir> --model-dir <dir> --language <code>
              [--diarize-cache <dir>] [--voiceprints <path>] [--match-threshold <0-1>]
+             [--reuse-live]   take text live.py made during the call (mlx engine only)
   reidentify --dir <recording-dir> [--voiceprints <path>] [--match-threshold <0-1>]
              [--owner <name>]   re-name speakers from speakers.json; no audio
   normalize  --in <audio-file> --out <dir>/mic.webm
@@ -23,6 +24,7 @@ did not capture: speech no voiceprint names gets a numbered speaker, never --own
 """
 import argparse
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -745,16 +747,71 @@ def cosine(a, b) -> float:
     return float(np.dot(a, b) / (na * nb)) if na and nb else 0.0
 
 
-def transcribe_tracks_mlx(model_dir: str, language: str, tracks):
-    """Batch transcription on the Apple GPU (mlx-whisper) for Re-transcribe."""
+SAMPLE_RATE = 16000
+LIVE_FILE = "live.jsonl"
+
+
+def transcribe_span(samples, start: int, model_dir: str, language: str):
+    """One VAD speech span -> kept segments on the track's timeline. `samples` is
+    the span's own audio and `start` its first sample on the track. The one call
+    both the batch step and the in-call sidecar make, so text made during the
+    call is text the batch step would have made."""
     import mlx_whisper
+
+    offset = start / SAMPLE_RATE
+    result = mlx_whisper.transcribe(
+        samples, path_or_hf_repo=model_dir,
+        language=None if language == "auto" else language, fp16=True, verbose=False,
+    )
+    segs = []
+    for s in result.get("segments", []):
+        text = collapse_runs((s.get("text") or "").strip())
+        if text and seg_ok(s):
+            segs.append({"start": offset + s["start"], "end": offset + s["end"], "text": text})
+    return segs
+
+
+def span_sha(samples) -> str:
+    """Identity of a span's samples: what lets text made during the call stand in
+    for a transcribe call after Stop only when both heard the same samples."""
+    import numpy as np
+
+    return hashlib.sha256(np.ascontiguousarray(samples, dtype=np.float32).tobytes()).hexdigest()
+
+
+def span_key(track: str, start: int, end: int, sha: str, model_dir: str, language: str):
+    return (track, start, end, sha, Path(model_dir).name, language)
+
+
+def read_live(rec_dir: str) -> dict:
+    """Transcribed spans in live.jsonl, by span_key. A line cut off by a crash or
+    a kill is skipped; whatever cannot be matched is simply transcribed again."""
+    found = {}
+    try:
+        lines = (Path(rec_dir) / LIVE_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        try:
+            r = json.loads(line)
+            found[(r["track"], r["start"], r["end"], r["sha"], r["model"], r["language"])] = r["segs"]
+        except (ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
+def transcribe_tracks_mlx(model_dir: str, language: str, tracks, live=None):
+    """Batch transcription on the Apple GPU (mlx-whisper).
+
+    live: read_live() of the recording, passed only for the transcription that
+    follows Stop. A span found there is not transcribed again."""
     from faster_whisper.audio import decode_audio
     from faster_whisper.vad import get_speech_timestamps
 
-    lang = None if language == "auto" else language
     by_track = {}
+    reused = total = 0
     for track, (path, _) in tracks.items():
-        audio = decode_audio(str(path), sampling_rate=16000)
+        audio = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
         # Whisper decodes silence into filler ("Thank you." every 30s window),
         # and on large-v3-turbo no_speech_prob stays ~0 so seg_ok can't catch
         # it. Transcribe each VAD speech span on its own instead. Not stitched
@@ -764,18 +821,21 @@ def transcribe_tracks_mlx(model_dir: str, language: str, tracks):
         # decodes the gaps.
         segs = []
         for span in get_speech_timestamps(audio):
-            offset = span["start"] / 16000
-            result = mlx_whisper.transcribe(
-                audio[span["start"]:span["end"]], path_or_hf_repo=model_dir,
-                language=lang, fp16=True, verbose=False,
-            )
-            for s in result.get("segments", []):
-                text = collapse_runs((s.get("text") or "").strip())
-                if text and seg_ok(s):
-                    segs.append({"start": offset + s["start"], "end": offset + s["end"],
-                                 "text": text})
+            total += 1
+            samples = audio[span["start"]:span["end"]]
+            found = None
+            if live:
+                found = live.get(span_key(
+                    track, span["start"], span["end"], span_sha(samples), model_dir, language))
+            if found is None:
+                found = transcribe_span(samples, span["start"], model_dir, language)
+            else:
+                reused += 1
+            segs.extend(dict(x) for x in found)
         by_track[track] = segs
         emit(type="progress", track=track, pct=100)
+    if live:
+        emit(type="log", message=f"reused {reused} of {total} speech stretches transcribed during the call")
     return by_track
 
 
@@ -1061,7 +1121,7 @@ def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MA
 def cmd_transcribe(rec_dir: str, model_dir: str, language: str, engine: str = "faster-whisper",
                    diarize_cache: str | None = None, voiceprints_path: str | None = None,
                    match_threshold: float = MATCH_THRESHOLD, owner: str | None = None,
-                   room_mic: bool = False):
+                   room_mic: bool = False, reuse_live: bool = False):
     marker = "weights.safetensors" if engine == "mlx" else "model.bin"
     if not (Path(model_dir) / marker).exists():
         emit(type="error", message=f"model not downloaded: {model_dir}")
@@ -1088,7 +1148,8 @@ def cmd_transcribe(rec_dir: str, model_dir: str, language: str, engine: str = "f
     emit(type="phase", phase="loading")
     if engine == "mlx":
         emit(type="phase", phase="transcribing")
-        by_track = transcribe_tracks_mlx(model_dir, language, tracks)
+        by_track = transcribe_tracks_mlx(
+            model_dir, language, tracks, read_live(rec_dir) if reuse_live else None)
     else:
         from faster_whisper import WhisperModel
 
@@ -1101,6 +1162,8 @@ def cmd_transcribe(rec_dir: str, model_dir: str, language: str, engine: str = "f
 
     finalize(rec_dir, by_track, tracks, diarize_cache, voiceprints_path, match_threshold,
              diar_job, asr=asr_info(engine, model_dir), owner=owner, room_mic=room_mic)
+    # in-call text is consumed once; a later Re-transcribe starts from the audio
+    (Path(rec_dir) / LIVE_FILE).unlink(missing_ok=True)
 
 
 def asr_info(engine: str, model_dir: str) -> dict:
@@ -1127,6 +1190,7 @@ def main():
     t.add_argument("--match-threshold", type=float, default=MATCH_THRESHOLD)
     t.add_argument("--owner", default=None)
     t.add_argument("--room-mic", action="store_true")
+    t.add_argument("--reuse-live", action="store_true")
 
     n = sub.add_parser("normalize")
     n.add_argument("--in", dest="src", required=True)
@@ -1152,7 +1216,7 @@ def main():
         else:
             cmd_transcribe(args.dir, args.model_dir, args.language, args.engine,
                            args.diarize_cache, args.voiceprints, args.match_threshold,
-                           args.owner or None, args.room_mic)
+                           args.owner or None, args.room_mic, args.reuse_live)
     except Exception as e:  # surface any failure as a JSON event
         emit(type="error", message=f"{type(e).__name__}: {e}")
         sys.exit(1)
