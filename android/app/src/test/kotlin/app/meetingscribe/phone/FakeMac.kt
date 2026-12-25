@@ -55,8 +55,9 @@ class FakeMac(keystoreResource: String = "mac-test.p12", private val token: Stri
                 val code: Int
                 val reply: String
                 if (headers["authorization"] != "Bearer $token") { code = 401; reply = "" }
-                else if (method == "GET" && path == "/v1/hello") { code = 200; reply = """{"app":"meeting-scribe"}""" }
-                else { received[path] = body; code = 200; reply = if (path.endsWith("meta.json.age")) verdict else "{}" }
+                else if (method == "GET" && path == "/v1/hello") { code = 200; reply = """{"v":1,"name":"Test Mac","addrs":["127.0.0.1"],"device":"phone-1"}""" }
+                else if (path.endsWith("/audio")) { received[path] = body; code = 200; reply = """{"status":"received"}""" }
+                else { received[path] = body; reply = verdict; code = if (verdict.contains("\"rejected\"")) 422 else 200 }
                 val out = s.getOutputStream()
                 out.write("HTTP/1.1 $code X\r\nContent-Length: ${reply.length}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n$reply".toByteArray())
                 out.flush()

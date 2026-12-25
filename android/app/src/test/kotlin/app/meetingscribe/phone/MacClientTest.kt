@@ -32,7 +32,7 @@ class MacClientTest {
         val client = MacClient(mac.pairing())
         val ack = client.send("127.0.0.1", "cap-1", encrypted(audio), encrypted("""{"captureId":"cap-1"}""".toByteArray()))
         assertEquals(Ack.Ingested, ack)
-        assertEquals(listOf("/v1/captures/cap-1/audio.ogg.age", "/v1/captures/cap-1/meta.json.age"), mac.received.keys.toList())
+        assertEquals(listOf("/v1/captures/cap-1/audio", "/v1/captures/cap-1/meta"), mac.received.keys.toList())
         val out = ByteArrayOutputStream()
         Age.decryptStream(listOf(mac.identity), ByteArrayInputStream(mac.received.values.first()), out)
         assertArrayEquals(audio, out.toByteArray())

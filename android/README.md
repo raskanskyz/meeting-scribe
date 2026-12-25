@@ -43,7 +43,7 @@ The Mac's Settings, Phone, Pair a phone shows a QR code (and the same text) of t
 | field | meaning |
 | --- | --- |
 | `v` | format version, `1` |
-| `name` | the Mac's display name |
+| `mac` | the Mac's display name |
 | `host` | the Mac's `.local` name |
 | `addrs` | addresses it last had |
 | `port` | the HTTPS port |
@@ -60,13 +60,15 @@ certificate hashes to `fp`. The name in the certificate is not checked: the pin 
 | request | answer |
 | --- | --- |
 | `GET /v1/hello` | `200` when the token is known |
-| `PUT /v1/captures/<captureId>/audio.ogg.age` | `200` once stored |
-| `PUT /v1/captures/<captureId>/meta.json.age` | `200` with `{"status":"ingested"}` or `{"status":"rejected","reason":"..."}`; the Mac ingests when this arrives, so a cut-off upload ingests nothing |
+| `PUT /v1/captures/<captureId>/audio` | `200` once stored |
+| `PUT /v1/captures/<captureId>/meta` | `200` with `{"status":"ingested"}`, or `422` with `{"status":"rejected","reason":"..."}`; the Mac ingests when this arrives, so a cut-off upload ingests nothing |
 
-`401` or `403` means the Mac does not know this phone. Sending again is safe: the same `captureId`
-ingests once. The decrypted `meta.json` holds `captureId`, `deviceId`, `source` (`phone`), `startedAt`,
-`durationMs`, `sampleRate`, `channels`, `codec`, `container`, `gaps` and `appVersion`. It carries no
-title, place or account.
+`401` means the Mac does not know this phone. Sending again is safe: the same `captureId`
+ingests once. The decrypted meta holds `v`, `captureId`, `startedAt`, `durationSec`, `deviceModel`,
+`appVersion`, `sampleRate`, `codec`, `container`, `bitrate`, `gaps` and `interrupted` (true when the app
+was killed and the recording was finished on the next launch). It carries no title, place or account.
+`hello` also sends the phone's model in `X-Device-Name`. The Mac side is `src/main/phone*.ts`; this
+app follows it.
 
 Sends run through WorkManager: on Stop, when Wi-Fi comes up, on every app open, and with backoff
 while the Mac is away. On a build that targets Android 17 the app asks for `ACCESS_LOCAL_NETWORK` once, right after pairing.
@@ -87,8 +89,10 @@ capture the app never closed; its unit tests use real muxer files, one cut by a 
 cd android
 ./gradlew testDebugUnitTest                # JVM: Ogg writer, recorder, age, pairing, TLS pinning, sender
 ./gradlew connectedDebugAndroidTest        # emulator or phone: MediaCodec pipeline, kill, service, screens, share
-node tools/phone-link-stub.mjs --out /tmp/captures   # stand-in Mac for trying the app by hand
+node tools/mac-receiver.mjs --dir /tmp/mac --host 10.0.2.2 --port 47999   # the Mac's real receiver, for the journey test
 ```
 
-`tools/phone-link-stub.mjs` stands in for the Mac's listener until it is installed; it decrypts with the
-Mac's own age library, so a capture it ingests also proves kage and age agree.
+`tools/mac-receiver.mjs` runs the Mac's own pairing, HTTPS receiver, age decryption and `ingestAudio`
+(only audio conversion and transcription are replaced). Its first output line is the pairing code that
+`JourneyTest` takes as `-e pairing <code>`; a capture it ingests proves kage and the Mac's age library agree
+and that the phone speaks the Mac's protocol.

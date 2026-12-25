@@ -44,8 +44,8 @@ class RecordingRepository(private val root: File) {
 
     fun update(id: String, change: (Recording) -> Recording): Recording? = get(id)?.let { change(it).also(::save) }
 
-    fun finish(id: String, durationMs: Long, gaps: List<Gap>) =
-        update(id) { it.copy(state = State.WAITING, durationMs = durationMs, gaps = gaps) }
+    fun finish(id: String, durationMs: Long, gaps: List<Gap>, interrupted: Boolean = false) =
+        update(id) { it.copy(state = State.WAITING, durationMs = durationMs, gaps = gaps, interrupted = interrupted) }
 
     fun delete(id: String) { dir(id).deleteRecursively() }
 
@@ -64,7 +64,7 @@ class RecordingRepository(private val root: File) {
                 delete(r.id)
                 null
             } else {
-                finish(r.id, info.durationMs, r.gaps)
+                finish(r.id, info.durationMs, r.gaps, interrupted = true)
             }
         }
 

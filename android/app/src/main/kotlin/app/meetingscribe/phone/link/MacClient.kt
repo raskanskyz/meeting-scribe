@@ -45,8 +45,8 @@ class MacClient(private val pairing: Pairing, private val connectTimeoutMs: Int 
     fun send(address: String, captureId: String, audioAge: File, metaAge: File): Ack {
         AgeEncryptor.requireEncrypted(audioAge)
         AgeEncryptor.requireEncrypted(metaAge)
-        put(address, "/v1/captures/$captureId/audio.ogg.age", audioAge)
-        val body = put(address, "/v1/captures/$captureId/meta.json.age", metaAge)
+        put(address, "/v1/captures/$captureId/audio", audioAge)
+        val body = put(address, "/v1/captures/$captureId/meta", metaAge)
         val json = runCatching { JSONObject(body) }.getOrElse { throw IOException("The Mac sent an unreadable answer") }
         return when (json.optString("status")) {
             "ingested" -> Ack.Ingested
@@ -83,7 +83,7 @@ class MacClient(private val pairing: Pairing, private val connectTimeoutMs: Int 
         c.connectTimeout = timeoutMs
         c.readTimeout = readTimeoutMs
         c.setRequestProperty("Authorization", "Bearer ${pairing.token}")
-        c.setRequestProperty("X-Device", pairing.deviceId)
+        c.setRequestProperty("X-Device-Name", android.os.Build.MODEL ?: "Android phone")
         return c
     }
 }

@@ -21,7 +21,7 @@ import org.junit.runner.RunWith
 
 /**
  * Intent: pair by one scan, record, Stop, and the capture reaches the Mac over HTTPS (brief).
- * Needs a listener on the host: `node android/tools/phone-link-stub.mjs`, whose code is passed with
+ * Needs a listener on the host: `node android/tools/mac-receiver.mjs`, whose code is passed with
  * `-e pairing msp1:...`; the emulator reaches the host at 10.0.2.2.
  */
 @RunWith(AndroidJUnit4::class)
@@ -36,7 +36,7 @@ class JourneyTest {
 
     @Test fun record_stop_and_the_capture_is_on_the_mac() {
         val code = InstrumentationRegistry.getArguments().getString("pairing")
-        assumeTrue("pass -e pairing <msp1 code> with a running phone-link stub", code != null)
+        assumeTrue("pass -e pairing <msp1 code> with a running mac-receiver.mjs", code != null)
         graph.repo.list().forEach { graph.repo.delete(it.id) }
         graph.pairingStore.clear()
         val wav = Support.speechWav()

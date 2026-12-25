@@ -23,6 +23,8 @@ data class Recording(
     val durationMs: Long = 0,
     val gaps: List<Gap> = emptyList(),
     val rejectedReason: String? = null,
+    /** Finished by the next launch after the app was killed, not by Stop. */
+    val interrupted: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -30,21 +32,23 @@ data class Recording(
         .put("state", state.name)
         .put("durationMs", durationMs)
         .put("gaps", JSONArray(gaps.map { JSONObject().put("atMs", it.atMs).put("lengthMs", it.lengthMs).put("reason", it.reason) }))
+        .put("interrupted", interrupted)
         .apply { rejectedReason?.let { put("rejectedReason", it) } }
 
-    /** The text the Mac gets, encrypted; it carries no title, location or account. */
-    fun uploadMetaJson(deviceId: String, appVersion: String): String = JSONObject()
+    /** The description the Mac reads next to the audio; field names are the Mac receiver's. It carries no title, location or account. */
+    fun uploadMetaJson(deviceModel: String, appVersion: String): String = JSONObject()
+        .put("v", 1)
         .put("captureId", id)
-        .put("deviceId", deviceId)
-        .put("source", "phone")
         .put("startedAt", java.time.Instant.ofEpochMilli(startedAtMs).toString())
-        .put("durationMs", durationMs)
+        .put("durationSec", durationMs / 1000.0)
+        .put("deviceModel", deviceModel)
+        .put("appVersion", appVersion)
         .put("sampleRate", 16000)
-        .put("channels", 1)
         .put("codec", "opus")
         .put("container", "ogg")
+        .put("bitrate", 32000)
         .put("gaps", toJson().getJSONArray("gaps"))
-        .put("appVersion", appVersion)
+        .put("interrupted", interrupted)
         .toString()
 
     companion object {
@@ -57,6 +61,7 @@ data class Recording(
                 (0 until a.length()).map { i -> a.getJSONObject(i).let { Gap(it.getLong("atMs"), it.getLong("lengthMs"), it.getString("reason")) } }
             } ?: emptyList(),
             rejectedReason = o.optString("rejectedReason").ifEmpty { null },
+            interrupted = o.optBoolean("interrupted"),
         )
     }
 }

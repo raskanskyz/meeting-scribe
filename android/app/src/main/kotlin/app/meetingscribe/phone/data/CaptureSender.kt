@@ -40,7 +40,7 @@ class CaptureSender(
             val metaAge = File(scratch, "${r.id}.meta.json.age")
             try {
                 encryptor.encrypt(repo.audio(r.id), audioAge)
-                metaAge.writeBytes(encryptor.encryptBytes(r.uploadMetaJson(pairing.deviceId, appVersion).toByteArray()))
+                metaAge.writeBytes(encryptor.encryptBytes(r.uploadMetaJson(android.os.Build.MODEL.orEmpty(), appVersion).toByteArray()))
                 when (val ack = client.send(address, r.id, audioAge, metaAge)) {
                     Ack.Ingested -> {
                         repo.deleteAudio(r.id)
