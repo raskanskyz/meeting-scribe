@@ -14,6 +14,7 @@ import {
   type TranscribeProgress,
 } from "../../shared/types";
 import { useRecorder } from "./hooks/useRecorder";
+import { useRecordingNotes } from "./hooks/useRecordingNotes";
 import RecordView from "./views/RecordView";
 import MeetingView from "./views/MeetingView";
 import SettingsSheet, { type SettingsGroup } from "./views/SettingsSheet";
@@ -61,6 +62,7 @@ export default function App() {
   // recorder + device selection live here (not in RecordView) so recording
   // keeps working while a meeting is open and can be driven from the tray menu
   const recorder = useRecorder();
+  const recNotes = useRecordingNotes(recorder);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [micId, setMicId] = useState("");
   const [systemId, setSystemId] = useState("");
@@ -479,7 +481,7 @@ export default function App() {
 
   const stopRecording = useCallback(async () => {
     if (recorder.status !== "recording" && recorder.status !== "paused") return;
-    const done = await recorder.stop(title, invitees);
+    const done = await recorder.stop(title, invitees, recNotes.flush);
     setTitle("");
     setInvitees([]);
     if ("unsaved" in done) {
@@ -497,7 +499,7 @@ export default function App() {
     await refreshRecs();
     setOpenId(id);
     setPage("meeting");
-  }, [recorder, title, invitees, refreshRecs, noteProgress]);
+  }, [recorder, recNotes.flush, title, invitees, refreshRecs, noteProgress]);
 
   const discardRecording = useCallback(async () => {
     if (recorder.status !== "recording" && recorder.status !== "paused") return;
@@ -530,6 +532,7 @@ export default function App() {
   stopRef.current = stopRecording;
   const statusRef = useRef(recorder.status);
   statusRef.current = recorder.status;
+  const addMarker = recNotes.addMarker;
 
   // device list refreshes live (BlackHole install, headphones) - devicechange
   // only adjusts selections while idle so a running recording's UI stays honest
@@ -770,6 +773,15 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [onboarded, importFiles]);
 
+  // ⌘M while recording: main takes the key and sends it on
+  useEffect(
+    () =>
+      api.onMarkerKey(() => {
+        if (!modalOpen()) addMarker();
+      }),
+    [addMarker],
+  );
+
   const mergeMeta = useCallback((meta: RecordingMeta) => {
     setRecs(
       (list) =>
@@ -828,6 +840,7 @@ export default function App() {
         <RecordBar
           recorder={recorder}
           title={title}
+          markers={recNotes.markers.length}
           onOpen={() => setPage("recording")}
           onStop={stopRecording}
           onDiscard={discardRecording}
@@ -907,6 +920,7 @@ export default function App() {
             settings={settings}
             onChange={setSettings}
             recorder={recorder}
+            notes={recNotes}
             devices={devices}
             micId={micId}
             systemId={systemId}

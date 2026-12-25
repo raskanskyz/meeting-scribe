@@ -1,12 +1,18 @@
-import { useEffect, useRef, type CSSProperties } from "react";
+import { Fragment, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { fmtTs } from "../fmt";
+import { markerPlaces } from "../markerPlaces";
+import MarkerRow from "./MarkerRow";
 import { speakerLabel } from "../speakerLabel";
 import { textDir } from "../textDir";
 import { cutAtMarks } from "../../../shared/search";
-import type { TranscriptSegment } from "../../../shared/types";
+import type { Marker, TranscriptSegment } from "../../../shared/types";
 
 interface Props {
+  recId: string;
   segs: TranscriptSegment[];
+  /** shown between the lines, at their times */
+  markers: Marker[];
+  onStill: (marker: Marker) => void;
   curTime: number;
   /** keep the segment being played in view */
   follow: boolean;
@@ -27,7 +33,10 @@ export const playingAt = (segs: TranscriptSegment[], t: number): number[] =>
     : [];
 
 export default function Transcript({
+  recId,
   segs,
+  markers,
+  onStill,
   curTime,
   follow,
   colorOf,
@@ -40,6 +49,24 @@ export default function Transcript({
   const playing = playingAt(segs, curTime);
   // follow the most recent voice
   const active = playing.length ? playing[playing.length - 1] : -1;
+  const places = useMemo(
+    () =>
+      markerPlaces(
+        segs.map((s) => s.start),
+        markers,
+      ),
+    [segs, markers],
+  );
+  const markerRows = (slot: number) =>
+    places[slot].map((m) => (
+      <MarkerRow
+        key={`m${m.id}`}
+        recId={recId}
+        marker={m}
+        onSeek={onSeek}
+        onStill={onStill}
+      />
+    ));
 
   // the transcript scrolls with the page, so the page is what moves: a row
   // is brought a third of the way down its scroller
@@ -76,33 +103,36 @@ export default function Transcript({
         if (playing.includes(i)) cls += " on";
         if (cited === i) cls += " cited";
         return (
-          <p
-            className={cls}
-            // the row, not just its text: a Hebrew row puts its speaker on the
-            // right, where a Hebrew reader starts the line
-            dir={textDir(s.text)}
-            style={{ "--sc": colorOf(s.speaker) } as CSSProperties}
-            key={i}
-            data-i={i}
-          >
-            <button
-              className="seg-who"
-              title="Play from here"
-              onClick={() => onSeek(s.start)}
+          <Fragment key={i}>
+            {markerRows(i)}
+            <p
+              className={cls}
+              // the row, not just its text: a Hebrew row puts its speaker on the
+              // right, where a Hebrew reader starts the line
+              dir={textDir(s.text)}
+              style={{ "--sc": colorOf(s.speaker) } as CSSProperties}
+              data-i={i}
             >
-              {turn && <b dir={textDir(who)}>{who}</b>}
-              <time>{fmtTs(s.start)}</time>
-            </button>
-            <span className="seg-text">
-              {marks?.has(i)
-                ? cutAtMarks(s.text, marks.get(i)!).map((part, k) =>
-                    k % 2 ? <mark key={k}>{part}</mark> : part,
-                  )
-                : s.text}
-            </span>
-          </p>
+              <button
+                className="seg-who"
+                title="Play from here"
+                onClick={() => onSeek(s.start)}
+              >
+                {turn && <b dir={textDir(who)}>{who}</b>}
+                <time>{fmtTs(s.start)}</time>
+              </button>
+              <span className="seg-text">
+                {marks?.has(i)
+                  ? cutAtMarks(s.text, marks.get(i)!).map((part, k) =>
+                      k % 2 ? <mark key={k}>{part}</mark> : part,
+                    )
+                  : s.text}
+              </span>
+            </p>
+          </Fragment>
         );
       })}
+      {markerRows(segs.length)}
     </div>
   );
 }

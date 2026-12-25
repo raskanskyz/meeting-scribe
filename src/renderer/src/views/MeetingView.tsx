@@ -24,6 +24,8 @@ import MeetingPlayer, {
 } from "../components/MeetingPlayer";
 import SpeakerTimeline, { type Lane } from "../components/SpeakerTimeline";
 import Transcript from "../components/Transcript";
+import MarkerRow from "../components/MarkerRow";
+import StillViewer from "../components/StillViewer";
 import ShareControl from "../components/ShareControl";
 import type { FoundLine } from "../components/Sidebar";
 import type { AiJobType, AiNotice } from "../aiJobs";
@@ -31,6 +33,8 @@ import { lineMarks, phrasePattern, searchText } from "../../../shared/search";
 import {
   ASK_MAX_QUESTION_CHARS,
   type AskCite,
+  type Marker,
+  type MeetingNotes,
   type ProviderStatus,
   type MeetingSummary,
   type RecordingMeta,
@@ -114,6 +118,8 @@ export default function MeetingView({
   const [segs, setSegs] = useState<TranscriptSegment[] | null>(null);
   const [speakers, setSpeakers] = useState<SpeakerInfo[]>([]);
   const [summary, setSummary] = useState<MeetingSummary | null>(null);
+  const [notes, setNotes] = useState<MeetingNotes | null>(null);
+  const [still, setStill] = useState<Marker | null>(null);
   const [showTx, setShowTx] = useState(true);
   const [editTitle, setEditTitle] = useState<string | null>(null);
   const [curTime, setCurTime] = useState(0);
@@ -155,6 +161,7 @@ export default function MeetingView({
   useEffect(() => {
     api.getTranscriptSegments(rec.id).then(setSegs);
     api.getSpeakers(rec.id).then(setSpeakers);
+    api.getNotes(rec.id).then(setNotes);
   }, [rec.id, job, progress?.phase]);
 
   // The summary is also read again after a tick, which the list beside this
@@ -378,6 +385,8 @@ export default function MeetingView({
   );
 
   const hasText = segs !== null && lanes.length > 0;
+  const markers = notes?.markers ?? [];
+  const canPlay = !rec.audioDeletedAt && rec.tracks.length > 0;
 
   return (
     <div className="meeting">
@@ -807,6 +816,15 @@ export default function MeetingView({
             </section>
           )}
 
+          {notes?.notes && (
+            <section aria-label="Notes">
+              <h2 className="a-h">Notes</h2>
+              <p className="sum notes-text" dir={textDir(notes.notes)}>
+                {notes.notes}
+              </p>
+            </section>
+          )}
+
           {rec.hasScreen && (
             <section aria-label="Screen recording">
               <h2 className="a-h">Screen recording</h2>
@@ -862,6 +880,26 @@ export default function MeetingView({
             </section>
           )}
 
+          {/* without a transcript to sit in, the markers stand on their own */}
+          {segs !== null && segs.length === 0 && markers.length > 0 && (
+            <section aria-label="Markers">
+              <div className="rule">
+                <h2>Markers</h2>
+              </div>
+              <div className="tx">
+                {markers.map((m) => (
+                  <MarkerRow
+                    key={m.id}
+                    recId={rec.id}
+                    marker={m}
+                    onSeek={canPlay ? seek : undefined}
+                    onStill={setStill}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
           {segs !== null && segs.length > 0 && (
             <section aria-label="Transcript">
               <div className="rule">
@@ -899,7 +937,10 @@ export default function MeetingView({
               {lintMsg && !linting && <p className="hint">{lintMsg}</p>}
               {showTx && (
                 <Transcript
+                  recId={rec.id}
                   segs={segs}
+                  markers={markers}
+                  onStill={setStill}
                   curTime={curTime}
                   follow={follow}
                   colorOf={colorOf}
@@ -920,11 +961,20 @@ export default function MeetingView({
           tracks={rec.tracks}
           durationSec={rec.durationSec}
           ribbon={ribbon}
+          markers={markers}
           onTime={setCurTime}
           handleRef={playerRef}
           follower={rec.hasScreen ? screenVideoRef : undefined}
           follow={follow}
           onFollow={segs?.length ? setFollow : undefined}
+        />
+      )}
+
+      {still && (
+        <StillViewer
+          recId={rec.id}
+          marker={still}
+          onClose={() => setStill(null)}
         />
       )}
     </div>

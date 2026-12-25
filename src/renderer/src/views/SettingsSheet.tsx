@@ -623,6 +623,11 @@ export default function SettingsSheet({
                   Unavailable in offline mode; if it fails, polish and
                   summaries use the transcript alone.
                 </p>
+                <p className="hint">
+                  A still you save with Add marker while recording is
+                  separate: it goes with that meeting's summary whether this
+                  is on or off, and offline mode sends nothing.
+                </p>
               </div>
               <div className="field">
                 <label className="check">

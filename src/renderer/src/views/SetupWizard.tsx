@@ -549,13 +549,17 @@ export default function SetupWizard({ settings, onChange }: Props) {
               information - chats, documents, emails - and that is sent too. Nothing is sent when
               there is no screen recording or when Fully offline is on.
             </p>
+            <p className="hint">
+              Separately, a still you save yourself with Add marker while recording goes with that
+              meeting&apos;s summary whichever you pick here. Fully offline sends nothing.
+            </p>
             {settings.offlineMode ? (
               <div className="warn-banner">Not available: Fully offline is on (previous step).</div>
             ) : (
               <div className="wiz-choices">
                 <ChoiceCard
                   title="Transcript only"
-                  detail="Only the transcript text goes to the AI tool (default)"
+                  detail="No automatic screenshots go to the AI tool (default)"
                   active={!settings.screenContext}
                   onPick={() => patch({ screenContext: false })}
                 />

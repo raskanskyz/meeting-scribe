@@ -5,23 +5,29 @@ import {
   useRef,
   useState,
 } from "react";
-import { AppWindow, Check, Monitor, X } from "lucide-react";
+import { AppWindow, Check, Flag, Monitor, X } from "lucide-react";
 import { api } from "../api";
 import LevelMeter from "../components/LevelMeter";
 import Toggle from "../components/Toggle";
-import { fmtClock, langName } from "../fmt";
+import { fmtClock, fmtTs, langName } from "../fmt";
 import type { useRecorder } from "../hooks/useRecorder";
+import type { useRecordingNotes } from "../hooks/useRecordingNotes";
 import { useModalFocus } from "../modalFocus";
-import type {
-  AudioSetupStatus,
-  ScreenSource,
-  Settings,
+import {
+  MARKER_NOTE_MAX_CHARS,
+  MARKERS_MAX,
+  NOTES_MAX_CHARS,
+  type AudioSetupStatus,
+  type ScreenSource,
+  type Settings,
 } from "../../../shared/types";
 
 interface Props {
   settings: Settings;
   onChange: (s: Settings) => void;
   recorder: ReturnType<typeof useRecorder>;
+  /** what is typed and flagged in the recording in progress */
+  notes: ReturnType<typeof useRecordingNotes>;
   /** how meeting audio will be captured (system tap vs BlackHole) */
   audio: AudioSetupStatus | null;
   onRefreshAudio: () => void;
@@ -65,6 +71,7 @@ export default function RecordView({
   settings,
   onChange,
   recorder,
+  notes,
   audio,
   onRefreshAudio,
   devices,
@@ -159,6 +166,21 @@ export default function RecordView({
     api.getVolume().then(setVolume);
     return () => clearTimeout(volTimer.current);
   }, [recording, captureMode]);
+  // A new marker takes the keyboard for its note, and gives it back to the
+  // notes on Enter. Markers already there when this page opens take nothing.
+  const notesField = useRef<HTMLTextAreaElement>(null);
+  const markList = useRef<HTMLOListElement>(null);
+  const lastMarker = notes.markers[notes.markers.length - 1]?.id ?? 0;
+  const seenMarker = useRef(lastMarker);
+  useEffect(() => {
+    if (lastMarker > seenMarker.current)
+      markList.current
+        ?.querySelector<HTMLInputElement>(`[data-marker="${lastMarker}"]`)
+        ?.focus();
+    seenMarker.current = lastMarker;
+  }, [lastMarker]);
+  const session = recorder.sessionId();
+
   const changeVolume = (v: number) => {
     setVolume(v);
     clearTimeout(volTimer.current); // throttle sidecar spawns while dragging
@@ -525,6 +547,85 @@ export default function RecordView({
             </div>
           )}
         </div>
+
+        {recording && (
+          <section aria-label="Notes and markers">
+            <h2 className="a-h">Notes</h2>
+            <textarea
+              className="notes-field"
+              ref={notesField}
+              aria-label="Notes"
+              placeholder="Type while you listen. Your notes guide the summary."
+              maxLength={NOTES_MAX_CHARS}
+              value={notes.notes}
+              onChange={(e) => notes.setNotes(e.target.value)}
+            />
+            <div className="marks">
+              <button
+                onClick={() => notes.addMarker()}
+                disabled={notes.markers.length >= MARKERS_MAX}
+                title={
+                  notes.markers.length >= MARKERS_MAX
+                    ? `A recording holds up to ${MARKERS_MAX} markers`
+                    : "Flag this moment (⌘M)"
+                }
+              >
+                <Flag size={12} aria-hidden="true" /> Add marker <kbd>⌘M</kbd>
+              </button>
+              <span className="hint">
+                {!screenLive
+                  ? "A marker saves its time and note. The screen is not being recorded, so no still is saved."
+                  : status === "paused"
+                    ? "While paused, a marker saves its time and note without a still."
+                    : settings.offlineMode
+                      ? "Each marker also saves a still of the recorded screen in the meeting's folder. Offline mode is on, so nothing is sent."
+                      : "Each marker also saves a still of the recorded screen. Stills go to the AI tool with the summary, even when Screen context is off."}
+              </span>
+            </div>
+            {notes.saveFailed && (
+              <div className="warn-banner">
+                Your notes and markers could not be saved to the meeting's
+                folder. The recording itself is not affected.
+              </div>
+            )}
+            {notes.markers.length > 0 && (
+              <ol className="mark-list" ref={markList} aria-label="Markers">
+                {notes.markers.map((m) => (
+                  <li key={m.id}>
+                    <span className="mark-time">{fmtTs(m.t)}</span>
+                    <input
+                      data-marker={m.id}
+                      aria-label={`Note for the marker at ${fmtTs(m.t)}`}
+                      placeholder="What happened here?"
+                      maxLength={MARKER_NOTE_MAX_CHARS}
+                      value={m.note}
+                      onChange={(e) => notes.setMarkerNote(m.id, e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === "Escape")
+                          notesField.current?.focus();
+                      }}
+                    />
+                    {m.still && session && (
+                      <img
+                        className="mark-thumb"
+                        src={`media://rec/${session}/${m.still}`}
+                        alt={`The recorded screen at ${fmtTs(m.t)}`}
+                      />
+                    )}
+                    <button
+                      className="icon"
+                      title="Remove this marker"
+                      aria-label={`Remove the marker at ${fmtTs(m.t)}`}
+                      onClick={() => notes.removeMarker(m.id)}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        )}
 
         <p className="note">
           Nothing is transcribed while you record. After you stop, the recording
