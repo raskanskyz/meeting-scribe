@@ -182,6 +182,23 @@ test("a disconnect while the same record is still being read leaves no stale ans
   assert.deepEqual(await v.status(), { mode: "none", locked: false, checking: false });
 });
 
+test("keys entered again while the old record is still being read are not reported locked when the old read fails", async () => {
+  const file = tmpFile();
+  await createVault(file, fakeSafeStorage()).set("s-1", KEYS);
+  let answer;
+  let entered;
+  const inDecrypt = new Promise((r) => (entered = r));
+  const v = createVault(file, fakeSafeStorage({ hold: new Promise((r) => (answer = r)), decryptThrows: true, entered }));
+  const old = v.get("s-1");
+  await inDecrypt;
+  await v.set("s-1", OTHER);
+  answer();
+  assert.equal(await old, null, "the old read itself failed");
+  assert.equal(await v.peek("s-1"), "readable");
+  assert.deepEqual(await v.status(), { mode: "encrypted", locked: false, checking: false });
+  assert.deepEqual(await v.get("s-1"), OTHER);
+});
+
 test("a write that fails changes nothing the vault believes is saved, and the next write starts from what is on disk", async () => {
   const file = tmpFile();
   const ss = fakeSafeStorage();
