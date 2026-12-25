@@ -392,31 +392,47 @@ export function useRecorder() {
     [status, settle],
   );
 
-  // stop without saving: tear down capture and delete the session folder
-  const discard = useCallback(async (): Promise<void> => {
+  /**
+   * Stop without saving: tear down capture and delete the session folder.
+   * Resolves to a message naming what could not be removed, or null. It always
+   * ends idle, since capture is already stopped and a leftover folder must not
+   * block the next recording.
+   */
+  const discard = useCallback(async (): Promise<string | null> => {
     setStatus("saving");
     const tracks = tracksRef.current;
-    await Promise.all(
-      [
-        ...Object.values(tracks).map((t) => t!.recorder),
-        ...(screenRef.current ? [screenRef.current.recorder] : []),
-      ].map(stopRecorder),
-    );
-    Object.values(tracks).forEach((t) => {
-      t!.stream.getTracks().forEach((s) => s.stop());
-    });
-    screenRef.current?.stream.getTracks().forEach((s) => s.stop());
-    void screenRef.current?.mixCtx?.close().catch(() => {});
-    screenRef.current = null;
-    await ctxRef.current?.close();
-    await api.recAbort(sessionRef.current!); // restores output and deletes folder
-    tracksRef.current = {};
-    sessionRef.current = null;
-    setAnalysers({});
-    setElapsed(0);
-    setCaptureMode(null);
-    settle(null);
-    setStatus("idle");
+    const id = sessionRef.current!;
+    try {
+      await Promise.all(
+        [
+          ...Object.values(tracks).map((t) => t!.recorder),
+          ...(screenRef.current ? [screenRef.current.recorder] : []),
+        ].map(stopRecorder),
+      );
+      Object.values(tracks).forEach((t) => {
+        t!.stream.getTracks().forEach((s) => s.stop());
+      });
+      screenRef.current?.stream.getTracks().forEach((s) => s.stop());
+      void screenRef.current?.mixCtx?.close().catch(() => {});
+      screenRef.current = null;
+      await ctxRef.current?.close().catch(() => {});
+      // restores output and deletes the folder
+      const left = await api.recAbort(id);
+      return left
+        ? `Recording discarded, but its audio could not be deleted from ${left.folder} (${left.reason}). Delete that folder to remove it.`
+        : null;
+    } catch (e) {
+      return `Recording discarded, but Meeting Scribe could not confirm its audio was deleted (${e instanceof Error ? e.message : e}). Check the recordings folder for ${id}.`;
+    } finally {
+      ctxRef.current = null;
+      tracksRef.current = {};
+      sessionRef.current = null;
+      setAnalysers({});
+      setElapsed(0);
+      setCaptureMode(null);
+      settle(null);
+      setStatus("idle");
+    }
   }, [settle]);
 
   return {

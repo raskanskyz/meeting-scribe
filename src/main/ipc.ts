@@ -32,7 +32,7 @@ import { audioEnsure, audioStatus, captureMode } from "./audiosetup";
 import { validateHfToken } from "./hf";
 import { setTrayCallSilent, setTrayRecording } from "./tray";
 import { setCaptureRecording } from "./captureStatus";
-import { recordingFolder } from "./recordingFolder";
+import { recordingFolder, removeSessionFolder } from "./recordingFolder";
 import { readSummary, saveSummary, setActionDone } from "./actionItems";
 import { searchTranscripts } from "./searchIndex";
 import { collectScreenContext, type ScreenContext } from "./screenContext";
@@ -51,6 +51,7 @@ import { updateSettingsFile } from "./settingsFile";
 import { DIARIZE_MODEL, modelEngine } from "../shared/types";
 import type { TranscriptMatch } from "../shared/search";
 import type {
+  DiscardLeftover,
   FileTrack,
   IngestResult,
   LintResult,
@@ -871,16 +872,17 @@ export function registerIpc(win: BrowserWindow): void {
     if (recNow) setTrayCallSilent(win, silent === true);
   });
 
-  // recorder failed to start after rec:begin - clean up the empty session
-  ipcMain.handle("rec:abort", async (_e, id: string) => {
-    markRecording(false);
-    await restoreOutputDevice();
-    await closeStreams(id);
-    await fsp.rm(path.join(loadSettings().recordingsDir, id), {
-      recursive: true,
-      force: true,
-    });
-  });
+  // recorder failed to start after rec:begin, or the take was discarded -
+  // clean up the session and report a folder that could not be deleted
+  ipcMain.handle(
+    "rec:abort",
+    async (_e, id: string): Promise<DiscardLeftover | null> => {
+      markRecording(false);
+      await restoreOutputDevice();
+      await closeStreams(id);
+      return removeSessionFolder(loadSettings().recordingsDir, id);
+    },
+  );
 
   ipcMain.handle(
     "rec:append",

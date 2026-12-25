@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { test } from "node:test";
 import ts from "typescript";
 import { modelEngine } from "../shared/types.ts";
+import * as recordingFolder from "./recordingFolder.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -49,6 +50,7 @@ function recordingApp(t, model) {
       return { promise: finished };
     } },
     "../shared/types": { modelEngine },
+    "./recordingFolder": recordingFolder,
   };
   const module = { exports: {} };
   const source = fs.readFileSync(new URL("./ipc.ts", import.meta.url), "utf8");
@@ -100,7 +102,7 @@ test("abort deletes the take without starting transcription", async (t) => {
   const app = recordingApp(t, "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx");
   const { id } = await app.invoke("rec:begin");
   await app.invoke("rec:append", id, "mic", Buffer.from("audio"));
-  await app.invoke("rec:abort", id);
+  assert.equal(await app.invoke("rec:abort", id), null);
   assert.equal(fs.existsSync(path.join(app.recordingsDir, id)), false);
   assert.equal(app.calls.length, 0);
 });
