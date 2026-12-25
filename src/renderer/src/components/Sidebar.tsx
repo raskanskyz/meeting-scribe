@@ -482,8 +482,8 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
             )}
             {groups.map((g) => (
               <div key={g.owner ?? ""}>
-                <p className="sec-h">
-                  <bdi>{g.owner ?? "Unassigned"}</bdi>
+                <p className="sec-h" dir={textDir(g.owner ?? "")}>
+                  {g.owner ?? "Unassigned"}
                 </p>
                 {g.items.map((a) => (
                   <div
