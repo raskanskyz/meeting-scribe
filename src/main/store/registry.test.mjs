@@ -606,3 +606,85 @@ test("changing a bucket's address while keeping its saved keys moves the keys wi
   await store.put("who", "kept");
   assert.match(server.requests[sent], /\/keep-new\/who$/);
 });
+
+// A kept-key edit of a bucket's address has to unlock its saved keys, and a
+// Keychain prompt can stay open for a long time.
+async function heldKeychain(t, writes = async () => {}) {
+  let answer;
+  let entered;
+  const inDecrypt = new Promise((r) => (entered = r));
+  const hold = new Promise((r) => (answer = r));
+  const vault = createVault(path.join(t.dir, "store-keys", "keys.json"), {
+    ...plainStorage,
+    decryptStringAsync: async (b) => (entered(), await hold, plainStorage.decryptStringAsync(b)),
+  });
+  const registry = createRegistry({
+    loadSettings: t.settings,
+    saveSettings: async (patch) => (await writes(), t.setSettings(patch)),
+    vault,
+  });
+  return { registry, vault, answer, inDecrypt };
+}
+const soon = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r("stuck"), 1000))]);
+
+test("an address edit that keeps saved keys waits for the Keychain without holding up other changes, then moves the keys", async () => {
+  const t = setup();
+  const id = await t.registry.save(s3Config({ prefix: "wait-old" }), keys());
+  await t.registry.assign("library", id);
+  const { registry, answer, inDecrypt } = await heldKeychain(t);
+
+  const editing = registry.save({ ...s3Config({ prefix: "wait-new" }), id });
+  await inDecrypt;
+  try {
+    const notes = await soon(registry.save({ name: "Notes", kind: "folder", path: fs.mkdtempSync(path.join(os.tmpdir(), "ms-registry-folder-")) }));
+    assert.notEqual(notes, "stuck", "an unrelated save finished while the prompt was open");
+    assert.notEqual(await soon(registry.assign("away", notes)), "stuck");
+    assert.notEqual(await soon(registry.remove(notes)), "stuck");
+  } finally {
+    answer();
+  }
+  assert.equal(await editing, id);
+  const sent = server.requests.length;
+  await (await registry.forRole("library")).put("who", "moved");
+  assert.match(server.requests[sent], /\/wait-new\/who$/);
+});
+
+test("keys replaced after an address edit unlocked its own keys, before its turn, are not overwritten with the older ones", async () => {
+  const t = setup();
+  const id = await t.registry.save(s3Config({ prefix: "race-old" }), keys());
+  await t.registry.assign("library", id);
+  let open;
+  const settingsBusy = new Promise((r) => (open = r));
+  const { registry, vault, answer, inDecrypt } = await heldKeychain(t, () => settingsBusy);
+
+  // one change holds the queue while the edit unlocks its keys; another is
+  // queued ahead of the edit and replaces them
+  const busy = registry.assign("away", id);
+  const replacing = registry.save({ ...s3Config({ prefix: "race-mid" }), id }, { accessKeyId: "newer-key", secretAccessKey: "newer-secret" });
+  const editing = registry.save({ ...s3Config({ prefix: "race-new" }), id });
+  await inDecrypt;
+  answer();
+  await new Promise((r) => setTimeout(r, 50)); // the edit has the old keys and waits behind the other two
+  open();
+  await Promise.all([busy, replacing, editing]);
+
+  assert.equal(t.settings().stores[0].prefix, "race-new");
+  const now = await vault.get(id);
+  assert.equal(now.accessKeyId, "newer-key", "the edit moved the newer keys, not the ones it had unlocked earlier");
+  assert.equal(now.target, JSON.stringify(["s3", server.endpoint, server.region, server.bucket, "race-new", true]));
+});
+
+test("a form opened before a store was edited sends nothing with the store's saved keys, and still tests keys typed into it", async () => {
+  const t = setup();
+  const id = await t.registry.save(s3Config({ prefix: "form-old" }), keys());
+  await t.registry.save({ ...s3Config({ prefix: "form-new" }), id });
+  const sent = server.requests.length;
+
+  const stale = await t.registry.test({ id, ...s3Config({ prefix: "form-old" }) });
+  assert.equal(stale.ok, false);
+  assert.match(stale.error, /not the one in this form/);
+  assert.equal(server.requests.length, sent, "the old address got no request");
+
+  assert.deepEqual(await t.registry.test({ id, ...s3Config({ prefix: "form-new" }) }), { ok: true });
+  assert.deepEqual(await t.registry.test({ id, ...s3Config({ prefix: "form-old" }) }, keys()), { ok: true });
+});

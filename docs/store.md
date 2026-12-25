@@ -115,7 +115,14 @@ unlocked, so a lock found late appears then. Only a call that must use those key
   the second write is pending, or if it fails, the store counts as unusable
   (Test connection says the keys do not match the address yet) until it is
   saved again; keeping the saved keys while changing the address moves them to
-  the new address when you save.
+  the new address when you save. Unlocking them for that move can wait on a
+  Keychain prompt; it happens outside the queue that orders store changes, so other
+  saves, disconnects and role changes go on, and the change is committed only if
+  the store and its keys are still what was unlocked (otherwise it unlocks again).
+- Test connection with saved keys sends nothing when the form names another
+  address than the one the keys belong to, as a form opened before the store was
+  edited does. To test an address other than the saved one, enter the keys; keys
+  typed into the form are used for whatever address it names.
 
 A store folder or a Keychain you never use is never touched: the file is only
 read once a store is connected.

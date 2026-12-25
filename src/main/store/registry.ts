@@ -192,6 +192,18 @@ export function createRegistry(env: {
     return run;
   };
 
+  // Counts changes to saved keys, so a save that unlocked keys outside the
+  // queue can tell they were replaced or removed before its turn came.
+  let keysEpoch = 0;
+  const setKeys = async (id: string, k: StoreKeys) => {
+    keysEpoch++;
+    await env.vault.set(id, k);
+  };
+  const dropKeys = async (id: string) => {
+    keysEpoch++;
+    await env.vault.remove(id);
+  };
+
   return {
     async forRole(role) {
       for (;;) {
@@ -227,40 +239,54 @@ export function createRegistry(env: {
       return { stores, libraryStore: s.libraryStore, awayStore: s.awayStore, keyStorage: snap.keyStorage };
     },
 
-    save: (input, keys) =>
-      inTurn(async () => {
-        const s = env.loadSettings();
-        const id = input.id ?? newId();
-        const config = tidy({ ...input, id });
-        if (config.kind === "s3") {
-          assertS3Target(config.endpoint ?? "", config.bucket ?? "", config.pathStyle);
-          // keys are only ever reused from a store that was already a bucket
-          const target = targetOf(config);
-          const was = s.stores.find((c) => c.id === id);
-          if (keys) await env.vault.set(id, { ...keys, target });
-          else if (!(await env.vault.has(id))) throw new StoreError("failed", "Enter the access key ID and secret access key.");
-          else if (!was || was.kind !== "s3" || targetOf(was) !== target) {
-            // keeping the saved keys for a different address: they follow it
-            const kept = await env.vault.get(id);
-            if (!kept) throw new StoreError("failed", "The saved access keys could not be unlocked. Enter them again.");
-            await env.vault.set(id, { ...kept, target });
-          }
-        } else {
-          // a store switched to a folder has no use for the keys it had
-          await env.vault.remove(id);
+    async save(input, keys) {
+      const id = input.id ?? newId();
+      const config = tidy({ ...input, id });
+      if (config.kind === "s3") assertS3Target(config.endpoint ?? "", config.bucket ?? "", config.pathStyle);
+      const target = config.kind === "s3" ? targetOf(config) : "";
+      for (;;) {
+        // Keeping saved keys for a different address means unlocking them, which
+        // can wait on a Keychain prompt for as long as someone leaves it open.
+        // That wait happens here, outside the queue, so other changes go on; the
+        // queue then checks that the store and its keys are what was unlocked.
+        const was = env.loadSettings().stores.find((c) => c.id === id);
+        const stamp = `${JSON.stringify(was ?? null)}${keysEpoch}`;
+        let kept: StoreKeys | null = null;
+        if (!keys && config.kind === "s3" && was?.kind === "s3" && targetOf(was) !== target) {
+          if (!(await env.vault.has(id))) throw new StoreError("failed", "Enter the access key ID and secret access key.");
+          kept = await env.vault.get(id);
+          if (!kept) throw new StoreError("failed", "The saved access keys could not be unlocked. Enter them again.");
         }
-        const known = s.stores.some((c) => c.id === id);
-        const stores = known ? s.stores.map((c) => (c.id === id ? config : c)) : [...s.stores, config];
-        // the first store connected becomes the library; after that the roles
-        // change only when someone assigns them, including leaving one at None
-        await env.saveSettings(s.stores.length === 0 ? { stores, libraryStore: id } : { stores });
-        return id;
-      }),
+        const saved = await inTurn(async () => {
+          const s = env.loadSettings();
+          const now = s.stores.find((c) => c.id === id);
+          const moves = !keys && config.kind === "s3" && now?.kind === "s3" && targetOf(now) !== target;
+          if (moves && (!kept || stamp !== `${JSON.stringify(now ?? null)}${keysEpoch}`)) return null;
+          if (config.kind === "s3") {
+            if (keys) await setKeys(id, { ...keys, target });
+            // keys are only ever reused from a store that was already a bucket
+            else if (now?.kind !== "s3" || !(await env.vault.has(id)))
+              throw new StoreError("failed", "Enter the access key ID and secret access key.");
+            else if (moves && kept) await setKeys(id, { ...kept, target });
+          } else {
+            // a store switched to a folder has no use for the keys it had
+            await dropKeys(id);
+          }
+          const known = s.stores.some((c) => c.id === id);
+          const stores = known ? s.stores.map((c) => (c.id === id ? config : c)) : [...s.stores, config];
+          // the first store connected becomes the library; after that the roles
+          // change only when someone assigns them, including leaving one at None
+          await env.saveSettings(s.stores.length === 0 ? { stores, libraryStore: id } : { stores });
+          return id;
+        });
+        if (saved !== null) return saved;
+      }
+    },
 
     remove: (id) =>
       inTurn(async () => {
         const s = env.loadSettings();
-        await env.vault.remove(id);
+        await dropKeys(id);
         await env.saveSettings({
           stores: s.stores.filter((c) => c.id !== id),
           libraryStore: s.libraryStore === id ? "" : s.libraryStore,
@@ -291,7 +317,12 @@ export function createRegistry(env: {
           if (useKeys && (!now || useKeys.target !== targetOf(now)))
             return { ok: false, error: "This store's saved keys do not match its saved address yet. Save the store again, or enter the keys." };
         }
-        const store = guard(build(config, useKeys));
+        // nor to a form that names another address, such as one opened before
+        // the store was edited; keys typed into the form go wherever it says
+        const probed = tidy(config);
+        if (!keys && useKeys && useKeys.target !== targetOf(probed))
+          return { ok: false, error: "These saved keys belong to this store's saved address, not the one in this form. Reopen the store, or enter the keys to test this address." };
+        const store = guard(build(probed, useKeys));
         return await probeStore(store, role);
       } catch (e) {
         return { ok: false, error: e instanceof Error ? e.message : String(e) };
