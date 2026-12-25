@@ -5,6 +5,7 @@
 // administrator rights.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -188,6 +189,47 @@ describe("folder store", () => {
     assert.deepEqual((await collect(s.list(""))).map((e) => e.key), [], "linked entries are not listed either");
     assert.equal(fs.readFileSync(path.join(outer, "elsewhere", "secret.txt"), "utf8"), "outside");
     assert.deepEqual(fs.readdirSync(path.join(outer, "elsewhere")), ["secret.txt"]);
+  });
+
+  test("a folder or file swapped for a link after a listing read the folder's names is not followed", async () => {
+    const realReaddir = fsp.readdir;
+    try {
+      for (const swap of ["folder", "file"]) {
+        const outer = fs.mkdtempSync(path.join(os.tmpdir(), "ms-folder-outer-"));
+        folders.push(outer);
+        fs.mkdirSync(path.join(outer, "elsewhere"));
+        fs.writeFileSync(path.join(outer, "elsewhere", "secret.txt"), "outside");
+        fs.mkdirSync(path.join(outer, "root", "b"), { recursive: true });
+        fs.writeFileSync(path.join(outer, "root", "b", "inside.txt"), "second");
+        fs.writeFileSync(path.join(outer, "root", "c.txt"), "third");
+        const root = path.join(outer, "root");
+        // the swap happens in the gap between reading the names and visiting each
+        fsp.readdir = async (dir, ...rest) => {
+          const names = await realReaddir(dir, ...rest);
+          if (dir === root) {
+            if (swap === "folder") {
+              fs.rmSync(path.join(root, "b"), { recursive: true });
+              fs.symlinkSync(path.join(outer, "elsewhere"), path.join(root, "b"));
+            } else {
+              fs.rmSync(path.join(root, "c.txt"));
+              fs.symlinkSync(path.join(outer, "elsewhere", "secret.txt"), path.join(root, "c.txt"));
+            }
+          }
+          return names;
+        };
+        const seen = [];
+        await assert.rejects(
+          (async () => {
+            for await (const e of folderStore(root).list("")) seen.push(e.key);
+          })(),
+          { name: "StoreError", code: "denied" },
+          `swapped ${swap}`,
+        );
+        assert.ok(!seen.some((k) => k.includes("secret")), `nothing from outside was listed (${swap})`);
+      }
+    } finally {
+      fsp.readdir = realReaddir;
+    }
   });
 
   test("the chosen folder itself may be reached through a link", async () => {
