@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { api } from "../api";
+import AgentAccessSettings from "../components/AgentAccessSettings";
 import ConnectStoreForm from "../components/ConnectStoreForm";
 import DownloadError from "../components/DownloadError";
 import PhoneSettings from "../components/PhoneSettings";
@@ -771,6 +772,7 @@ export default function SettingsSheet({
                   onCancel={() => setEditing(null)}
                 />
               )}
+              <AgentAccessSettings />
             </>
           )}
 
