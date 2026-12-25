@@ -38,6 +38,8 @@ function recordingApp(t, model) {
     "./audiosetup": { captureMode: () => "loopback" },
     "./tray": { setTrayRecording: () => {}, setTrayCallSilent: () => {} },
     "./captureStatus": { setCaptureRecording: (rec) => captureStates.push(rec) },
+    // opens a network listener when a phone is paired; none is in these tests
+    "./phoneIpc": { registerPhoneIpc: () => {} },
     "./sidecar": { runSidecar: (args) => {
       calls.push(args);
       // The batch job must see flushed audio and persisted recording metadata.

@@ -102,6 +102,19 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   calendar event running then, and is transcribed like one that just stopped. Speech
   that no voiceprint names is a numbered speaker, never your name. Dropping the same
   file again opens the existing recording.
+- **Phone link** - Settings → Phone → **Pair a phone** shows a QR code (and the
+  same text to paste) holding this Mac's name, address, port, certificate
+  fingerprint, a token for that phone and an age public key. A paired phone sends
+  each recording over Wi-Fi to an HTTPS listener in the app, encrypted to that key;
+  the Mac decrypts it and imports it like any other audio, then answers
+  `ingested` or `rejected` so the phone knows it can drop its copy. Unpair a phone
+  in the same group and its token stops working at once. A phone that cannot reach
+  the Mac can share its `MeetingScribe_*.ogg` file (Quick Share, AirDrop, cable)
+  into Downloads, where the app imports it by itself - a switch in the Phone group,
+  on once a phone is paired. The first time macOS asks to allow incoming
+  connections, choose Allow; the Phone group says so when they are blocked.
+  `node scripts/send-capture.mjs <pairing text or @file> <audio.ogg>` plays a paired
+  phone for testing.
 - **Light and dark** - follows macOS by default; pick one under Settings →
   Appearance.
 - **Menu-bar app** - start/stop from the tray or ⌘R; the window can be closed
@@ -110,7 +123,8 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
 - **Offline mode** - nothing leaves your Mac: hard-disables model downloads and
   Claude; sidecars run with `HF_HUB_OFFLINE=1`. Toggle it from the bottom of the
   sidebar or Settings > Privacy. Recordings are still saved locally; ones made
-  while it is on get no polish or summary - generate them by hand later.
+  while it is on get no polish or summary - generate them by hand later. A paired
+  phone can still send recordings: that stays on your local network.
 - **Disk reclaim** - optionally delete raw audio once the transcript (and
   polish/summary, when enabled) is safely on disk.
 
@@ -197,6 +211,15 @@ A shared screen can show other people's information (chats, documents, emails),
 and that goes along too. The frames live in a temp folder that is deleted
 afterwards, text recognition runs locally, and nothing is sent when the feature
 is off, the meeting has no screen recording, or offline mode is on.
+
+**Pairing a phone opens a listener on your Mac.** While at least one phone is
+paired, the app accepts HTTPS requests on port 47913 from your local network. A
+request needs the phone's token, a recording must be encrypted to the age key made
+for this Mac, and a phone checks the Mac's certificate fingerprint from the pairing
+code before it sends anything. The keys, the certificate and the token hashes sit
+in the app's data folder (owner-only files). The pairing window is excluded from
+screen capture and hides the code after a minute. The app does not advertise itself
+on the network. Unpairing the last phone closes the listener.
 
 ## License
 

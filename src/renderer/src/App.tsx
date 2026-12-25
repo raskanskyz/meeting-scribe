@@ -124,6 +124,17 @@ export default function App() {
   // bumped when the saved meetings changed on disk, so the list is read again
   const [libEpoch, setLibEpoch] = useState(0);
 
+  // a phone's recording arrives while the list is on screen: show it and its
+  // transcription at once, as an import does
+  useEffect(
+    () =>
+      api.onPhoneRecording(({ id }) => {
+        noteProgress({ recordingId: id, phase: "loading" }, true);
+        setLibEpoch((n) => n + 1);
+      }),
+    [noteProgress],
+  );
+
   // AI jobs (summary/polish) live here, not in the meeting page, so opening
   // another meeting doesn't lose the in-progress state or the result
   const [aiJobs, setAiJobs] = useState<Record<string, AiJobType | undefined>>(

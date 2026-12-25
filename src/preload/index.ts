@@ -11,6 +11,8 @@ import type {
   IngestResult,
   LintResult,
   MeetingSummary,
+  PhonePairing,
+  PhoneStatus,
   RecordingMeta,
   ScreenSourcesResult,
   Settings,
@@ -190,6 +192,27 @@ const api = {
     const fn = (_e: unknown, p: TranscribeProgress) => cb(p);
     ipcRenderer.on("transcribe:progress", fn);
     return () => ipcRenderer.removeListener("transcribe:progress", fn);
+  },
+
+  phoneStatus: (): Promise<PhoneStatus> => ipcRenderer.invoke("phone:status"),
+  /** a new pairing code; the window is kept out of screen capture while it shows */
+  phonePair: (): Promise<PhonePairing> => ipcRenderer.invoke("phone:pair"),
+  /** the code is off the screen: capture protection returns to Settings' choice */
+  phonePairHidden: (): Promise<void> => ipcRenderer.invoke("phone:pairHidden"),
+  phoneUnpair: (id: string): Promise<void> => ipcRenderer.invoke("phone:unpair", id),
+  phoneSetPickup: (on: boolean): Promise<void> =>
+    ipcRenderer.invoke("phone:setPickup", on),
+  /** a phone was paired, unpaired or heard from */
+  onPhoneChanged: (cb: () => void): (() => void) => {
+    const fn = () => cb();
+    ipcRenderer.on("phone:changed", fn);
+    return () => ipcRenderer.removeListener("phone:changed", fn);
+  },
+  /** a recording arrived from a phone or from Downloads */
+  onPhoneRecording: (cb: (r: { id: string }) => void): (() => void) => {
+    const fn = (_e: unknown, r: { id: string }) => cb(r);
+    ipcRenderer.on("phone:recording", fn);
+    return () => ipcRenderer.removeListener("phone:recording", fn);
   },
 
   downloadedModels: (): Promise<string[]> =>

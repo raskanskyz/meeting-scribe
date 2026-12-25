@@ -20,6 +20,7 @@ import {
   startCaptureStatusServer,
 } from "./captureStatus";
 import { DEEP_LINK_SCHEME, parseDeepLink } from "./deepLink";
+import { stopPhoneLink } from "./phoneIpc";
 import { themeSource, WINDOW_BG } from "../shared/appearance";
 
 // keep userData at ~/Library/Application Support/meeting-scribe in both dev and
@@ -258,5 +259,6 @@ app.on("window-all-closed", () => {
 app.on("will-quit", (e) => {
   // restore the user's output device if the app quits mid-recording
   e.preventDefault();
+  void stopPhoneLink().catch(() => {});
   restoreOutputDevice().finally(() => app.exit(0));
 });

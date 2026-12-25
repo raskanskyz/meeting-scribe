@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { api } from "../api";
 import DownloadError from "../components/DownloadError";
+import PhoneSettings from "../components/PhoneSettings";
 import ProviderPicker from "../components/ProviderPicker";
 import Toggle from "../components/Toggle";
 import { useModalFocus } from "../modalFocus";
@@ -19,6 +20,7 @@ export type SettingsGroup =
   | "ai"
   | "privacy"
   | "storage"
+  | "phone"
   | "models"
   | "appearance";
 
@@ -28,6 +30,7 @@ const GROUPS: { id: SettingsGroup; label: string }[] = [
   { id: "ai", label: "Polish and summaries" },
   { id: "privacy", label: "Privacy" },
   { id: "storage", label: "Storage" },
+  { id: "phone", label: "Phone" },
   { id: "models", label: "Transcription models" },
   { id: "appearance", label: "Appearance" },
 ];
@@ -640,6 +643,8 @@ export default function SettingsSheet({
               </div>
             </>
           )}
+
+          {group === "phone" && <PhoneSettings />}
 
           {group === "models" && (
             <>
