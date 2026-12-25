@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { AppWindow, Check, Monitor, X } from "lucide-react";
 import { api } from "../api";
 import LevelMeter from "../components/LevelMeter";
@@ -124,6 +130,20 @@ export default function RecordView({
     if (rms > 0.004) lastLoudRef.current = Date.now();
     setSystemSilent(Date.now() - lastLoudRef.current > 8000);
   }, []);
+
+  // The one-minute warning leaves on the first sample of returning call
+  // audio, polled every 20 ms; the meter clears the 8-second hint only on a
+  // later frame loud enough for speech, so the hint would take the warning's
+  // place until then. Cleared while rendering, the hint never reaches the
+  // page; the 8 seconds restart before the meter's next frame.
+  const [hadCallSilent, setHadCallSilent] = useState(callSilent);
+  if (hadCallSilent !== callSilent) {
+    setHadCallSilent(callSilent);
+    if (!callSilent) setSystemSilent(false);
+  }
+  useLayoutEffect(() => {
+    if (!callSilent) lastLoudRef.current = Date.now();
+  }, [callSilent]);
 
   // BlackHole route only: the multi-output aggregate mutes the hardware
   // volume keys while recording (macOS refuses master volume on aggregates),
