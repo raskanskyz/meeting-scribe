@@ -25,7 +25,7 @@ Meeting Scribe behaves exactly as before and nothing leaves your Mac.
       README.md                            a static guide for agents; the first publisher writes it
       digests/<yyyy>/<mm>/<stem>.<writer>.md
       meetings/<yyyy>/<mm>/<stem>.<writer>/
-          meta.json  transcript.md  transcript.json  speakers.json  summary.json  [mic.webm  system.webm]
+          meta.json  transcript.md  transcript.json  speakers.json  summary.json  [merged.json]  [mic.webm  system.webm]
       changes/<yyyy-mm-dd>/<utc-stamp>.<writer>.<captureId>.json
                                            {"op":"publish"|"retract","stem","writer","rev","at"}
       members/<writer>.json                {"id","name","appVersion","updatedAt"}; only that member writes it
@@ -250,3 +250,20 @@ rules and reaches the same answer. Nothing is written to the library for this.
    offered that recorder's name, which the person can accept. Voiceprints are
    never read or sent. Captures that did not come from a person's own Mac,
    such as a phone's, offer no name.
+5. **Merged transcript.** On the primary capture's Mac, when at least two
+   captures from different writers are linked, the text of the linked captures
+   is merged into `merged.json` beside the primary's own files, published under
+   the primary's own writer prefix like the rest of its meeting folder. Only
+   segments, speaker labels and each capture's recorder name are read; audio
+   and voiceprints are not. Each other capture's clock is fitted onto the
+   primary's by a line through the four-word phrases that occur once in each
+   capture (median offset, pairs within 2 s, then refits inside 1 s and 0.6 s),
+   and the offset and drift are kept in `merged.json`. A capture is left out
+   when fewer than 20 phrases pair, the median distance of the phrases near the
+   first guess from the fitted line is over 1 s, or its recorder is not named.
+   Each capture gives only its own recorder's turns. The primary keeps its own
+   recorder's turns and its other speakers' turns, except those of a speaker
+   whose talk another recorder's turns cover by more than a fifth, and single
+   turns they cover by more than half. `transcript.json` is not changed;
+   the meeting page shows the merged transcript while the local transcript has
+   not been edited since. The merge is made again when any linked capture changes.

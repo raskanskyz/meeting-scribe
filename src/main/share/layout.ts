@@ -6,7 +6,7 @@ export const LIBRARY = "library/";
 
 /** Meeting-folder files that are text. The mirror and the readers handle only
  *  these; audio is never downloaded for the mirror. */
-export const TEXT_FILES = ["meta.json", "transcript.md", "transcript.json", "speakers.json", "summary.json"] as const;
+export const TEXT_FILES = ["meta.json", "transcript.md", "transcript.json", "speakers.json", "summary.json", "merged.json"] as const;
 /** local audio that is shared, as it is on disk, when the store's Also share audio switch is on */
 export const AUDIO_FILES = ["mic.webm", "system.webm"] as const;
 

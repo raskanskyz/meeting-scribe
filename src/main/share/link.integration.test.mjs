@@ -10,7 +10,7 @@ import { after, before, test } from "node:test";
 import { s3Store } from "../store/s3Store.ts";
 import { startS3Server } from "../store/s3TestServer.mjs";
 import { createSharing } from "./sharing.ts";
-import { createLinker } from "./linking.ts";
+import { createLinker, viewSegments } from "./linking.ts";
 import { calendarKey } from "./link.ts";
 import { MEETING, OTHER, reheard, segments } from "./linkFixture.mjs";
 
@@ -58,6 +58,7 @@ function home(prefix, name) {
     selfWriter: () => settings.memberId,
     ownerName: () => settings.ownerName,
     dirFor: (id) => sharing.dirFor(id),
+    merged: (id) => sharing.edited(id),
   });
   /** the same rows recordings:list builds: local folders, then the library's others */
   async function list() {
@@ -182,4 +183,45 @@ test("an answer to Same meeting? is kept and survives a restart of the linker", 
   const after = await a.list();
   assert.equal(meetings(after).length, 1);
   assert.equal(after[0].link.ids.length, 2);
+});
+
+test("two homes show one merged transcript: the primary's Mac makes it, publishes it, and its local transcript stays as it was", async () => {
+  const p = `link-${++n}`;
+  const a = home(p, "Dana Levi");
+  const b = home(p, "Omer Katz");
+  // Omer's Mac heard Dana as Speaker 1; his clock runs 2.4 s ahead of Dana's
+  const heardByOmer = reheard(segments(MEETING), 2.4).map((s) => ({ ...s, speaker: s.speaker === "Dana Levi" ? "Speaker 1" : s.speaker }));
+  const idA = a.record("2026-12-24T08-00-00", { start: "2026-12-24T08:00:00.000Z", segs: segments(MEETING), summary: true });
+  const idB = b.record("2026-12-24T08-00-00b", { start: "2026-12-24T08:00:00.000Z", segs: heardByOmer, named: { S0: "Speaker 1" } });
+  const localBefore = fs.readFileSync(path.join(a.sharing.dirFor(idA), "transcript.json"), "utf8");
+  await a.sharing.set(idA, "both");
+  await b.sharing.set(idB, "both");
+  await a.sharing.poll({ full: true });
+  await b.sharing.poll({ full: true });
+
+  const rowsA = await a.list();
+  assert.equal(rowsA.find((r) => r.id === idA).link.merged, 2, "the primary's Mac made the merge from two captures");
+  // the primary republishes with merged.json after the edit delay; Omer's Mac sees it on a later poll
+  let rowsB;
+  for (let i = 0; i < 50; i++) {
+    await b.sharing.poll({ full: true });
+    rowsB = await b.list();
+    if (rowsB.find((r) => r.link?.isPrimary)?.link.merged) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const primaryB = rowsB.find((r) => r.link.isPrimary);
+  assert.equal(primaryB.sharedFrom.writer, a.writer);
+  assert.equal(primaryB.link.merged, 2, "Omer's Mac reads the merge Dana's Mac published");
+
+  const { segments: shown, merged } = await viewSegments(b.sharing.dirFor(primaryB.id));
+  assert.equal(merged, true);
+  // Omer's own turns come from his capture, so their wording is what his ASR heard, on Dana's clock
+  const omerFirst = heardByOmer.find((s) => s.speaker === "Omer Katz");
+  const mine = shown.find((s) => s.text === omerFirst.text);
+  assert.ok(mine, "Omer's words from his own capture");
+  assert.ok(Math.abs(mine.start - (omerFirst.start - 2.4)) < 1, `moved onto Dana's clock: ${mine.start} vs ${omerFirst.start - 2.4}`);
+  assert.equal(shown.filter((s) => s.speaker === "Omer Katz").length, segments(MEETING).filter((s) => s.speaker === "Omer Katz").length);
+
+  assert.equal(fs.readFileSync(path.join(a.sharing.dirFor(idA), "transcript.json"), "utf8"), localBefore, "the local transcript is untouched");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(b.sharing.dirFor(primaryB.id), "transcript.json"), "utf8")).length, segments(MEETING).length);
 });

@@ -87,6 +87,9 @@ export async function publishMeeting(inp: PublishInput): Promise<Published> {
   await send("transcript.md", transcriptMd, "text/markdown");
   await send("speakers.json", JSON.stringify(speakers), "application/json");
   if (summary) await send("summary.json", JSON.stringify(summary), "application/json");
+  // written only on the primary capture's Mac, where the linker made it from the linked captures' text
+  const merged = await fsp.readFile(path.join(dir, "merged.json"), "utf8").catch(() => null);
+  if (merged) await send("merged.json", merged, "application/json");
   if (inp.shareAudio)
     for (const f of AUDIO_FILES) {
       let bytes: Uint8Array;

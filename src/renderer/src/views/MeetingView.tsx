@@ -477,6 +477,11 @@ export default function MeetingView({
           {rec.link && rec.link.ids.length > 1 && (
             <section className="captures" aria-label="Captures of this meeting">
               <h3>Captures of this meeting</h3>
+              {rec.link.merged ? (
+                <p className="hint" role="status">
+                  The transcript below is merged from {rec.link.merged} captures: each person's own words, placed by matching what was said.
+                </p>
+              ) : null}
               <ul>
                 {rec.link.ids.map((id) => {
                   const c = all.find((r) => r.id === id);

@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { MeetingLink, RecordingMeta, TranscriptSegment } from "../../shared/types.ts";
 import { meetingKey, startOf } from "./layout.ts";
+import { mergeCaptures, mergedFile, type MergedFile } from "./merge.ts";
 import {
   groupCaptures,
   isCandidate,
@@ -31,12 +32,16 @@ export interface LinkerEnv {
   ownerName(): string;
   /** the folder holding a row's text files */
   dirFor(id: string): string | null;
+  /** a merged transcript was written or removed beside this Mac's own capture, which the library should publish again */
+  merged?(id: string): void;
 }
 
 interface Saved {
   answers: Record<string, "yes" | "no">;
   /** text matches by pair; `sig` says which versions of the two captures it was made from */
   matches: Record<string, TextMatch & { sig: string }>;
+  /** the version of each merge's inputs, by primary capture; a merge is made again when one changes */
+  merges: Record<string, string>;
 }
 
 const readJson = async <T>(file: string): Promise<T | null> => {
@@ -52,6 +57,7 @@ const sigOf = (r: RecordingMeta) => `${r.id}:${r.durationSec}:${r.polishedAt ?? 
 export function createLinker(env: LinkerEnv): Linker {
   let saved: Saved | null = null;
   let turn: Promise<unknown> = Promise.resolve();
+  let dirtyMerges = false;
   const inTurn = <T>(fn: () => Promise<T>): Promise<T> => {
     const run = turn.then(fn, fn);
     turn = run.catch(() => {});
@@ -59,7 +65,7 @@ export function createLinker(env: LinkerEnv): Linker {
   };
 
   async function load(): Promise<Saved> {
-    saved ??= { answers: {}, matches: {}, ...(await readJson<Partial<Saved>>(env.file)) };
+    saved ??= { answers: {}, matches: {}, merges: {}, ...(await readJson<Partial<Saved>>(env.file)) };
     return saved;
   }
   async function persist(s: Saved): Promise<void> {
@@ -97,10 +103,45 @@ export function createLinker(env: LinkerEnv): Linker {
     };
   }
 
+  /** The primary's Mac makes the merged transcript of its meeting and keeps it
+   *  beside its own capture as merged.json; the local transcript is not touched.
+   *  Any Mac reports how many captures a primary's merged transcript used. */
+  async function mergeMeeting(s: Saved, caps: LinkCapture[], row: RecordingMeta, byId: Map<string, RecordingMeta>): Promise<number> {
+    const dir = env.dirFor(row.id);
+    if (!dir) return 0;
+    const file = path.join(dir, "merged.json");
+    if (row.sharedFrom) return (await readJson<MergedFile>(file))?.captures.length ?? 0;
+    const sig = (
+      await Promise.all(
+        caps.map(async (c) => {
+          const st = await fsp.stat(path.join(env.dirFor(c.id) ?? "", "transcript.json")).catch(() => null);
+          return `${sigOf(byId.get(c.id)!)}:${st?.size ?? 0}:${Math.round(st?.mtimeMs ?? 0)}`;
+        }),
+      )
+    ).join("|");
+    const before = await readJson<MergedFile>(file);
+    if (caps.length >= 2 && s.merges[row.id] === sig) return before?.captures.length ?? 0;
+    const r = caps.length >= 2 ? mergeCaptures({ captures: caps }) : null;
+    if (r?.ok) {
+      const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
+      await fsp.writeFile(tmp, JSON.stringify(mergedFile(r)));
+      await fsp.rename(tmp, file);
+    } else if (before) {
+      await fsp.rm(file, { force: true });
+    }
+    if (caps.length >= 2) s.merges[row.id] = sig;
+    else if (s.merges[row.id]) delete s.merges[row.id];
+    else if (!before) return 0;
+    dirtyMerges = true;
+    if (r?.ok || before) env.merged?.(row.id);
+    return r?.ok ? r.used.length : 0;
+  }
+
   return {
     annotate: (rows) =>
       inTurn(async () => {
         const s = await load();
+        dirtyMerges = false;
         const metaCaps = rows.map(base);
         // only rows that share a key or could be matched by text need their files read
         const involved = new Set<string>();
@@ -144,6 +185,14 @@ export function createLinker(env: LinkerEnv): Linker {
           [...capById.values()],
           g.links,
         );
+        const mergedCounts = new Map<string, number>();
+        for (const m of g.meetings) {
+          const primaryRow = byId.get(m.primary);
+          if (!primaryRow) continue;
+          const count = await mergeMeeting(s, m.ids.map((id) => capById.get(id)!).filter(Boolean), primaryRow, byId);
+          if (count) mergedCounts.set(m.primary, count);
+        }
+        if (dirtyMerges) await persist(s).catch(() => {});
         for (const m of g.meetings) {
           const offers = g.offers.filter((o) => m.ids.includes(o.a) || m.ids.includes(o.b));
           const mine = names.filter((n) => m.ids.includes(n.id));
@@ -159,6 +208,7 @@ export function createLinker(env: LinkerEnv): Linker {
                   const other = o.a === id ? o.b : o.a;
                   return { id: other, title: byId.get(other)?.title ?? "", score: o.score };
                 }),
+              ...(mergedCounts.has(m.primary) ? { merged: mergedCounts.get(m.primary) } : {}),
               names: mine.map((n) => ({ id: n.id, cluster: n.cluster, speaker: n.speaker, name: n.name, share: n.share })),
             });
           }
@@ -180,4 +230,17 @@ export function createLinker(env: LinkerEnv): Linker {
         await persist(s);
       }),
   };
+}
+
+/** The segments a meeting page shows: the merged transcript when the primary's
+ *  Mac made one and the local transcript has not been edited since, else the
+ *  local transcript. A mirror folder is fetched with merged.json last, so it is
+ *  never older than the transcript beside it. */
+export async function viewSegments(dir: string): Promise<{ segments: TranscriptSegment[] | null; merged: boolean }> {
+  const [m, t] = await Promise.all([fsp.stat(path.join(dir, "merged.json")).catch(() => null), fsp.stat(path.join(dir, "transcript.json")).catch(() => null)]);
+  if (m && (!t || m.mtimeMs >= t.mtimeMs)) {
+    const merged = await readJson<MergedFile>(path.join(dir, "merged.json"));
+    if (merged?.segments?.length) return { segments: merged.segments, merged: true };
+  }
+  return { segments: await readJson<TranscriptSegment[]>(path.join(dir, "transcript.json")), merged: false };
 }

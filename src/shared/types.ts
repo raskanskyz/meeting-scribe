@@ -305,6 +305,8 @@ export interface MeetingLink {
   offers: { id: string; title: string; score: number }[];
   /** unnamed speakers in a capture of this meeting that another capture's recorder may be */
   names: { id: string; cluster: string; speaker: string; name: string; share: number }[];
+  /** how many captures the primary's merged transcript was made from; absent when it has none */
+  merged?: number;
 }
 
 export interface CalendarEvent {

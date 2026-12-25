@@ -20,7 +20,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { diarizeSidecar, runSidecar } from "./sidecar";
 import { fetchAt, fetchUpcoming } from "./calendar";
-import { createLinker } from "./share/linking";
+import { createLinker, viewSegments } from "./share/linking";
 import { eventAround, ingestAudio, keyOfEvent } from "./ingest";
 import { registerPhoneIpc } from "./phoneIpc";
 import {
@@ -375,6 +375,7 @@ export function registerIpc(win: BrowserWindow): void {
     selfWriter: () => loadSettings().memberId,
     ownerName: () => loadSettings().ownerName,
     dirFor: (id) => share.dirFor(id),
+    merged: (id) => share.edited(id),
   });
 
   /** a meeting's folder: its recording folder or, for a shared meeting, its copy of the library's text */
@@ -1274,7 +1275,11 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle("transcript:read", async (_e, id: string) => {
     try {
-      return await fsp.readFile(path.join(dirOf(id), "transcript.md"), "utf8");
+      const dir = dirOf(id);
+      const { segments, merged } = await viewSegments(dir);
+      const meta = merged ? await readJson<RecordingMeta>(path.join(dir, "meta.json")) : null;
+      if (merged && segments && meta) return buildTranscriptMd(meta, segments);
+      return await fsp.readFile(path.join(dir, "transcript.md"), "utf8");
     } catch {
       return null;
     }
@@ -1285,9 +1290,9 @@ export function registerIpc(win: BrowserWindow): void {
     "transcript:markdown",
     async (_e, id: string): Promise<string | null> => {
       const dir = dirOf(id);
-      const [meta, segs, summary] = await Promise.all([
+      const [meta, { segments: segs }, summary] = await Promise.all([
         readJson<RecordingMeta>(path.join(dir, "meta.json")),
-        readJson<TranscriptSegment[]>(path.join(dir, "transcript.json")),
+        viewSegments(dir),
         readJson<MeetingSummary>(path.join(dir, "summary.json")),
       ]);
       if (!meta || !segs) return null;
@@ -1298,10 +1303,7 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "transcript:segments",
     async (_e, id: string): Promise<TranscriptSegment[]> => {
-      const segs = await readJson<TranscriptSegment[]>(
-        path.join(dirOf(id), "transcript.json"),
-      );
-      return segs ?? [];
+      return (await viewSegments(dirOf(id))).segments ?? [];
     },
   );
 

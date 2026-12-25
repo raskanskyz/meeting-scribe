@@ -15,12 +15,13 @@ Shared meeting notes written by Meeting Scribe. Each meeting is published as pla
 \`\`\`
 digests/<yyyy>/<mm>/<date>_<hhmm>_<slug>_<key>.<writer>.md
 meetings/<yyyy>/<mm>/<date>_<hhmm>_<slug>_<key>.<writer>/
-    meta.json  transcript.md  transcript.json  speakers.json  summary.json
+    meta.json  transcript.md  transcript.json  speakers.json  summary.json  [merged.json]
     [mic.webm  system.webm]   audio, only when the store's "Also share audio" switch is on
 changes/<yyyy-mm-dd>/<time>.<writer>.<capture>.json   one marker per publish or retract
 members/<writer>.json                                 who a writer id is
 \`\`\`
 
+- \`merged.json\`, when present, is the transcript merged from linked captures of the same meeting: \`captures\` lists the ones it used and \`segments\` has the same four fields as \`transcript.json\`. \`transcript.json\` stays what this writer's own capture heard.
 - Every object has exactly one writer, named in its key. Nobody edits anyone else's files.
 - \`speakers.json\` holds names and talk time only. Voiceprints and screen video are never published.
 - A meeting that was unshared is gone from \`digests/\` and \`meetings/\`; a marker with \`"op": "retract"\` records that.
