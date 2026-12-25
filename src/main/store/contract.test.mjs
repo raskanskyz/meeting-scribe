@@ -204,7 +204,9 @@ describe("folder store", () => {
         fs.writeFileSync(path.join(outer, "root", "c.txt"), "third");
         const root = path.join(outer, "root");
         // the swap happens in the gap between reading the names and visiting each
+        const enumerated = [];
         fsp.readdir = async (dir, ...rest) => {
+          enumerated.push(String(dir));
           const names = await realReaddir(dir, ...rest);
           if (dir === root) {
             if (swap === "folder") {
@@ -226,9 +228,34 @@ describe("folder store", () => {
           `swapped ${swap}`,
         );
         assert.ok(!seen.some((k) => k.includes("secret")), `nothing from outside was listed (${swap})`);
+        assert.ok(!enumerated.some((d) => d.startsWith(path.join(outer, "elsewhere"))), `a folder outside was never read (${swap})`);
       }
     } finally {
       fsp.readdir = realReaddir;
+    }
+  });
+
+  test("a file swapped for a link between the link check and the read is not returned", async () => {
+    const realLstat = fsp.lstat;
+    try {
+      const outer = fs.mkdtempSync(path.join(os.tmpdir(), "ms-folder-outer-"));
+      folders.push(outer);
+      fs.writeFileSync(path.join(outer, "secret.txt"), "outside");
+      fs.mkdirSync(path.join(outer, "root"));
+      const target = path.join(outer, "root", "note.txt");
+      fs.writeFileSync(target, "inside");
+      // after the check saw an ordinary file, a link takes its place
+      fsp.lstat = async (p, ...rest) => {
+        const st = await realLstat(p, ...rest);
+        if (p === target && st.isFile()) {
+          fs.rmSync(target);
+          fs.symlinkSync(path.join(outer, "secret.txt"), target);
+        }
+        return st;
+      };
+      await assert.rejects(folderStore(path.join(outer, "root")).get("note.txt"), { name: "StoreError", code: "denied" });
+    } finally {
+      fsp.lstat = realLstat;
     }
   });
 
