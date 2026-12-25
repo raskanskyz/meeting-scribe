@@ -173,6 +173,26 @@ test("old settings fields and live preview files do not prevent loading recordin
   assert.equal(fs.readFileSync(path.join(dir, "live.json"), "utf8"), "legacy preview");
 });
 
+// Source: a display finding from the redesign's proof run - the list row read
+// Speaker N where the meeting page read Mic. The list carries what its row
+// needs to name the mic track; standInIndex.test.mjs owns how it is read.
+test("the recordings list names the track behind a whole-track stand-in", async (t) => {
+  const app = recordingApp(t, "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx");
+  const dir = path.join(app.recordingsDir, "2026-12-24T09-14-02");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({
+    id: "2026-12-24T09-14-02", title: "Product sync", createdAt: "2026-12-24T09:14:02.000Z",
+    durationSec: 22, tracks: ["mic", "system"], attendees: 2,
+    speakers: ["Sam Sample", "Speaker 1"], diarization: "ok",
+  }));
+  fs.writeFileSync(path.join(dir, "transcript.json"), JSON.stringify([
+    { start: 0.6, end: 4.9, text: "Thanks for dialing in.", speaker: "Sam Sample", cluster: "speaker_0" },
+    { start: 5.4, end: 9.8, text: "Can you say a bit more?", speaker: "Speaker 1", cluster: "mic" },
+  ]));
+  const [listed] = await app.invoke("recordings:list");
+  assert.deepEqual(listed.rosterTracks, { "Speaker 1": "mic" });
+});
+
 // Source: task "Import outside audio as a Meeting Scribe recording" - audio the
 // Mac did not capture must never label unmatched mic speech with the owner's
 // name, while naming by voice (MES-24) stays on for it.
