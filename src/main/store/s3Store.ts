@@ -104,12 +104,12 @@ export function s3Store(cfg: S3Config): Store {
   function fail(res: { status: number; body: string }, what: string): StoreError {
     const code = tag(res.body, "Code");
     const message = tag(res.body, "Message");
-    const hint = code && HINTS[code] ? ` (${HINTS[code]})` : "";
     const detail = code ? `${code}${message ? `: ${message}` : ""}` : `HTTP ${res.status}`;
+    const reason = code && HINTS[code] ? `${HINTS[code]} (${code})` : detail;
     if (res.status >= 300 && res.status < 400)
       return new StoreError("failed", `${what}: the endpoint redirected the request; check the endpoint and region`);
     const denied = res.status === 401 || res.status === 403;
-    return new StoreError(denied ? "denied" : "failed", `${what} failed - ${detail}${hint}`);
+    return new StoreError(denied ? "denied" : "failed", `${what} failed - ${reason}`);
   }
 
   const entryOf = (key: string, size: string | null, etag: string | null, modified: string | null): StoreEntry => ({

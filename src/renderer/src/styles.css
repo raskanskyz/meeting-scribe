@@ -2170,3 +2170,13 @@ input.title-input:focus-visible,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.hint.lede {
+  margin: 0 0 16px;
+}
+.connect-store .field {
+  margin-bottom: 14px;
+}
+.connect-store .store-status {
+  min-height: 20px;
+  margin: 12px 0 0;
+}

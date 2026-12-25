@@ -615,7 +615,7 @@ export default function SettingsSheet({
 
           {group === "library" && (
             <>
-              <p className="hint">
+              <p className="hint lede">
                 Connect a store to share meetings with other people: a folder, or any
                 S3-compatible bucket. Nothing is shared until you choose to share a
                 meeting, and recordings stay Local by default.

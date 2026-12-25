@@ -45,7 +45,8 @@ async function rcloneBinary() {
   return bin;
 }
 
-const freePort = () =>
+/** a port nothing listens on, for tests of an unreachable endpoint */
+export const freePort = () =>
   new Promise((resolve, reject) => {
     const s = net.createServer();
     s.once("error", reject);

@@ -11,7 +11,7 @@ import { after, before, test } from "node:test";
 import { createRegistry, OFFLINE_MESSAGE } from "./registry.ts";
 import { createVault } from "./secrets.ts";
 import { s3Store } from "./s3Store.ts";
-import { startS3Server } from "./s3TestServer.mjs";
+import { freePort, startS3Server } from "./s3TestServer.mjs";
 
 let server;
 before(async () => (server = await startS3Server()));
@@ -152,9 +152,10 @@ test("Test connection with a wrong secret says the secret or region is wrong; an
   const wrong = await t.registry.test({ id: "", ...s3Config() }, { ...keys(), secretAccessKey: "nope" });
   assert.equal(wrong.ok, false);
   assert.match(wrong.error, /secret access key or region is wrong/);
-  const down = await t.registry.test({ id: "", ...s3Config({ endpoint: "http://127.0.0.1:9" }) }, keys());
+  const port = await freePort();
+  const down = await t.registry.test({ id: "", ...s3Config({ endpoint: `http://127.0.0.1:${port}` }) }, keys());
   assert.equal(down.ok, false);
-  assert.match(down.error, /Cannot reach 127\.0\.0\.1:9/);
+  assert.match(down.error, new RegExp(`Cannot reach 127\\.0\\.0\\.1:${port}: ECONNREFUSED`));
   const noKeys = await t.registry.test({ id: "", ...s3Config() });
   assert.deepEqual(noKeys, { ok: false, error: "Enter the access key ID and secret access key." });
 });

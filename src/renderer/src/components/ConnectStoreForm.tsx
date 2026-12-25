@@ -90,16 +90,18 @@ export default function ConnectStoreForm({ existing, offline, onSaved, onCancel 
         if (complete) save();
       }}
     >
-      <div className="field">
-        <label htmlFor="cs-kind">Kind of store</label>
-        <select id="cs-kind" value={kind} onChange={(e) => setKind(e.target.value as StoreConfig["kind"])}>
-          <option value="s3">S3-compatible bucket</option>
-          <option value="folder">Folder on this Mac</option>
-        </select>
-      </div>
-      <div className="field">
-        <label htmlFor="cs-name">Name</label>
-        <input id="cs-name" value={name} placeholder="Team library" onChange={(e) => setName(e.target.value)} />
+      <div className="row" style={{ alignItems: "flex-start", gap: 16 }}>
+        <div className="field">
+          <label htmlFor="cs-kind">Kind of store</label>
+          <select id="cs-kind" value={kind} onChange={(e) => setKind(e.target.value as StoreConfig["kind"])}>
+            <option value="s3">S3-compatible bucket</option>
+            <option value="folder">Folder on this Mac</option>
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="cs-name">Name</label>
+          <input id="cs-name" value={name} placeholder="Team library" onChange={(e) => setName(e.target.value)} />
+        </div>
       </div>
 
       {kind === "folder" ? (
@@ -171,8 +173,8 @@ export default function ConnectStoreForm({ existing, offline, onSaved, onCancel 
               <span>Path-style addressing</span>
             </label>
             <p className="hint">
-              Puts the bucket in the address path (endpoint/bucket) instead of the host name. Leave it on
-              for most S3-compatible services and local servers; Amazon S3 itself works with either.
+              Bucket in the address path (endpoint/bucket) rather than the host name. Leave it on for
+              most S3-compatible services and local servers.
             </p>
           </div>
           <div className="field">
@@ -195,12 +197,12 @@ export default function ConnectStoreForm({ existing, offline, onSaved, onCancel 
           </button>
         )}
       </div>
-      {offline && <p className="hint">Offline mode is on, so Test connection is unavailable. Switch it off under Privacy to test.</p>}
-      <p className="hint" role="status" aria-live="polite">
+      <p className="hint store-status" role="status" aria-live="polite">
         {result?.ok && <span className="badge ok">Connected - wrote, read and deleted a test object</span>}
         {result && !result.ok && <span className="store-error">{result.error}</span>}
         {error && <span className="store-error">{error}</span>}
       </p>
+      {offline && <p className="hint">Offline mode is on, so Test connection is unavailable. Switch it off under Privacy to test.</p>}
     </form>
   );
 }

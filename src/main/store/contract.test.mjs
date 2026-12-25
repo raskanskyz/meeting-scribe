@@ -10,7 +10,7 @@ import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { folderStore } from "./folderStore.ts";
 import { s3Store } from "./s3Store.ts";
-import { startS3Server } from "./s3TestServer.mjs";
+import { freePort, startS3Server } from "./s3TestServer.mjs";
 
 const text = (b) => new TextDecoder().decode(b);
 const collect = async (it) => {
@@ -196,8 +196,9 @@ describe("S3 store", () => {
   });
 
   test("an endpoint nobody listens on is reported as unreachable", async () => {
-    const s = s3Store(cfg({ endpoint: "http://127.0.0.1:9" }));
-    await assert.rejects(s.get("k"), { code: "unreachable" });
+    const port = await freePort();
+    const s = s3Store(cfg({ endpoint: `http://127.0.0.1:${port}` }));
+    await assert.rejects(s.get("k"), (e) => e.code === "unreachable" && e.message.includes(`127.0.0.1:${port}`) && /ECONNREFUSED/.test(e.message));
   });
 
   test("the store folder inside the bucket scopes keys and hides everything outside it", async () => {
