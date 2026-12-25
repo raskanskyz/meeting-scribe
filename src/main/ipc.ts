@@ -32,6 +32,7 @@ import { setTrayCallSilent, setTrayRecording } from "./tray";
 import { setCaptureRecording } from "./captureStatus";
 import { recordingFolder } from "./recordingFolder";
 import { readSummary, saveSummary, setActionDone } from "./actionItems";
+import { searchTranscripts } from "./searchIndex";
 import { collectScreenContext, type ScreenContext } from "./screenContext";
 import {
   buildTranscriptMd,
@@ -45,6 +46,7 @@ import {
 } from "./summarize";
 import { detect, listProviders, selected, status } from "./providers";
 import { DIARIZE_MODEL, modelEngine } from "../shared/types";
+import type { TranscriptMatch } from "../shared/search";
 import type {
   FileTrack,
   LintResult,
@@ -1080,6 +1082,12 @@ export function registerIpc(win: BrowserWindow): void {
       );
       return segs ?? [];
     },
+  );
+
+  ipcMain.handle(
+    "transcripts:search",
+    (_e, query: string, opened: string[]): Promise<TranscriptMatch[]> =>
+      searchTranscripts(loadSettings().recordingsDir, query, opened),
   );
 
   ipcMain.handle("provider:status", async () => {

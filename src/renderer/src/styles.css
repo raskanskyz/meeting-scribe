@@ -192,6 +192,13 @@ kbd {
   font: 10.5px var(--sans);
   opacity: 0.75;
 }
+/* a searched phrase, where it was found */
+mark {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: var(--hl);
+  color: inherit;
+}
 
 .chk {
   display: grid;
@@ -785,6 +792,47 @@ kbd {
 .mrow.on .mrow-more {
   opacity: 1;
 }
+/* the lines a searched phrase was said in: one column of times, one of text */
+.mrow-hits {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1px 8px;
+  margin-top: 3px;
+}
+.mrow-hit {
+  all: unset;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  margin: 0 -4px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  color: var(--dm);
+  font: 11.5px/16px var(--sans);
+  cursor: pointer;
+}
+.mrow-hit:hover {
+  background: color-mix(in srgb, var(--tx) 6%, transparent);
+}
+.mrow-hit time {
+  color: var(--ft);
+  font: 10.5px/16px var(--mono);
+}
+.mrow-hit > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.mrow-hit bdi {
+  color: var(--tx);
+  font-weight: 600;
+}
+.mrow-rest {
+  grid-column: 2;
+  color: var(--ft);
+  font-size: 11.5px;
+}
 
 .side-foot {
   display: flex;
@@ -1110,6 +1158,11 @@ input.title-input:focus {
 .seg-text {
   font: 15.5px/1.6 var(--read);
   user-select: text;
+}
+/* the line being played is filled with the same highlight, so a phrase in
+   it is told apart by the underline */
+.seg-text mark {
+  box-shadow: inset 0 -2px 0 var(--acc);
 }
 
 .rec-head {

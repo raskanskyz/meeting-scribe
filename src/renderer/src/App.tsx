@@ -16,7 +16,10 @@ import RecordView from "./views/RecordView";
 import MeetingView from "./views/MeetingView";
 import SettingsSheet, { type SettingsGroup } from "./views/SettingsSheet";
 import SetupWizard from "./views/SetupWizard";
-import Sidebar, { type SidebarHandle } from "./components/Sidebar";
+import Sidebar, {
+  type FoundLine,
+  type SidebarHandle,
+} from "./components/Sidebar";
 import RecordBar from "./components/RecordBar";
 import type { AiJobType, AiNotice } from "./aiJobs";
 import { modalOpen } from "./modalFocus";
@@ -135,6 +138,14 @@ export default function App() {
   const [speakerModelReady, setSpeakerModelReady] = useState(false);
 
   const openRec = recs?.find((r) => r.id === openId) ?? null;
+
+  // The line a search result was opened at, in which meeting. It lasts while
+  // the search field holds the phrase it was found for; `n` tells one opening
+  // from the next, so the same line can be opened again.
+  const [find, setFind] = useState<
+    (FoundLine & { id: string; n: number }) | null
+  >(null);
+  const finds = useRef(0);
 
   // list rows show the first sentence of each summary; null marks a meeting
   // read and found without one. A summary is read once and again after the
@@ -645,10 +656,12 @@ export default function App() {
         onSettings={setSettings}
         recs={recs}
         activeId={onRecordingPage ? null : openId}
-        onOpen={(id) => {
+        onOpen={(id, found) => {
           setOpenId(id);
           setPage("meeting");
+          setFind(found ? { ...found, id, n: ++finds.current } : null);
         }}
+        onSearchEdit={() => setFind(null)}
         snippets={snippets}
         actions={actions}
         onActionDone={setActionDone}
@@ -736,6 +749,7 @@ export default function App() {
             onMetaChanged={mergeMeta}
             onSpeakersRenamed={refreshRecs}
             onTranscribe={() => transcribe(openRec.id)}
+            find={find?.id === openRec.id ? find : undefined}
           />
         )}
       </main>

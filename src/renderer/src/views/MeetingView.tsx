@@ -15,7 +15,9 @@ import MeetingPlayer, {
 } from "../components/MeetingPlayer";
 import SpeakerTimeline, { type Lane } from "../components/SpeakerTimeline";
 import Transcript from "../components/Transcript";
+import type { FoundLine } from "../components/Sidebar";
 import type { AiJobType, AiNotice } from "../aiJobs";
+import { lineMarks, phrasePattern, searchText } from "../../../shared/search";
 import type {
   ProviderStatus,
   MeetingSummary,
@@ -48,6 +50,8 @@ interface Props {
   /** a rename rewrote meta.json's speaker names without returning them */
   onSpeakersRenamed: () => void;
   onTranscribe: () => void;
+  /** the line a search result was opened at; `n` changes with each opening */
+  find?: FoundLine & { n: number };
 }
 
 /** what the running step is busy with, when the transcriber says */
@@ -74,6 +78,7 @@ export default function MeetingView({
   onMetaChanged,
   onSpeakersRenamed,
   onTranscribe,
+  find,
 }: Props) {
   const [segs, setSegs] = useState<TranscriptSegment[] | null>(null);
   const [speakers, setSpeakers] = useState<SpeakerInfo[]>([]);
@@ -206,6 +211,38 @@ export default function MeetingView({
     setReid(res.changed ? "Speaker names updated" : "No change");
   };
   const seek = (sec: number) => playerRef.current?.seek(sec);
+
+  const query = find?.query;
+  const marks = useMemo(() => {
+    const phrase = query && phrasePattern(query);
+    return phrase && segs ? lineMarks(searchText(segs), phrase) : undefined;
+  }, [segs, query]);
+
+  // A search result opens the meeting at its line: the transcript shows the
+  // line and the player waits at its start, without playing. Each opening is
+  // gone to once, when the transcript has been read, and not again when the
+  // transcript is read again.
+  const [shownLine, setShownLine] = useState<{
+    line: number;
+    n: number;
+  } | null>(null);
+  const wentTo = useRef(0);
+  useEffect(() => {
+    if (!find || !segs?.length || wentTo.current === find.n) return;
+    wentTo.current = find.n;
+    // the search read the transcript on its own; if the file changed between
+    // the two readings, the line is the one starting where the result did
+    let line = find.line;
+    if (segs[line]?.start !== find.start) {
+      line = segs.findIndex((s) => s.start >= find.start);
+      if (line === -1) line = segs.length - 1;
+    }
+    setShowTx(true);
+    playerRef.current?.moveTo(segs[line].start);
+    // a meeting whose audio was deleted has no player to say where it is
+    setCurTime(segs[line].start);
+    setShownLine({ line, n: find.n });
+  }, [find, segs]);
 
   const copySection = (key: string, text: string) => {
     api.copyText(text).then(() => {
@@ -601,6 +638,8 @@ export default function MeetingView({
                   follow={follow}
                   colorOf={colorOf}
                   onSeek={seek}
+                  marks={marks}
+                  shown={shownLine}
                 />
               )}
             </section>

@@ -6,6 +6,9 @@ import type { TrackName } from "../../../shared/types";
 export interface PlayerHandle {
   /** jump to a position (seconds) and start playing */
   seek: (sec: number) => void;
+  /** go to a position (seconds) without starting: a paused player waits
+   *  there, a playing one carries on from it */
+  moveTo: (sec: number) => void;
 }
 
 /** one stretch of speech on the who-spoke ribbon */
@@ -99,7 +102,18 @@ export default function MeetingPlayer({
     playAll(sec);
   };
 
-  if (handleRef) handleRef.current = { seek: seekTo };
+  const moveTo = (sec: number) => {
+    setTime(sec);
+    onTime?.(sec);
+    all().forEach((el) => {
+      el.currentTime = sec;
+    });
+    sync((v) => {
+      v.currentTime = sec;
+    });
+  };
+
+  if (handleRef) handleRef.current = { seek: seekTo, moveTo };
 
   const pct = (sec: number) => `${(Math.min(sec, total) / total) * 100}%`;
 
@@ -142,17 +156,7 @@ export default function MeetingPlayer({
           max={total}
           step={0.1}
           value={Math.min(time, durationSec)}
-          onChange={(e) => {
-            const sec = Number(e.target.value);
-            setTime(sec);
-            onTime?.(sec);
-            all().forEach((el) => {
-              el.currentTime = sec;
-            });
-            sync((v) => {
-              v.currentTime = sec;
-            });
-          }}
+          onChange={(e) => moveTo(Number(e.target.value))}
         />
       </div>
       <span className="player-time">{fmtTs(durationSec)}</span>

@@ -84,6 +84,13 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   page, with the player (1×, 1.5× or 2×) always in view. After a recording
   stops, the page shows four steps as they run: Transcribe, Name speakers,
   Polish, Summarize.
+- **Search what was said** - the search field above the meeting list finds a
+  phrase in the saved transcripts as well as in titles and people, in Hebrew
+  and English (a Hebrew word is found with its attached prefixes). Each
+  meeting lists the lines the phrase was said in with the speaker and the
+  time; opening a line shows it in the transcript and moves the player there.
+  It reads the transcripts on your Mac, so it works in offline mode and
+  follows meetings as they are transcribed, renamed, polished or deleted.
 - **Light and dark** - follows macOS by default; pick one under Settings →
   Appearance.
 - **Menu-bar app** - start/stop from the tray or ⌘R; the window can be closed

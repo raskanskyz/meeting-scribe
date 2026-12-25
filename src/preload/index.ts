@@ -20,6 +20,7 @@ import type {
   TranscribeProgress,
   TranscriptSegment,
 } from "../shared/types";
+import type { TranscriptMatch } from "../shared/search";
 
 const api = {
   getSettings: (): Promise<Settings> => ipcRenderer.invoke("settings:get"),
@@ -133,6 +134,13 @@ const api = {
     ipcRenderer.invoke("transcript:read", id),
   getTranscriptSegments: (id: string): Promise<TranscriptSegment[]> =>
     ipcRenderer.invoke("transcript:segments", id),
+  /** the meetings a phrase was said in, each with its first matching lines;
+   *  `opened` are the meetings whose lines are all wanted */
+  searchTranscripts: (
+    query: string,
+    opened: string[] = [],
+  ): Promise<TranscriptMatch[]> =>
+    ipcRenderer.invoke("transcripts:search", query, opened),
 
   providerStatus: (): Promise<ProviderStatus & { name: string }> =>
     ipcRenderer.invoke("provider:status"),

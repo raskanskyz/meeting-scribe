@@ -24,10 +24,10 @@ import {
   rowTime,
   startedAt,
 } from "../days";
-import { langName } from "../fmt";
+import { fmtTs, langName } from "../fmt";
 import { actionKey, openActions, openCount } from "../openActions";
 import { currentPlaces } from "../places";
-import { rosterLabels } from "../speakerLabel";
+import { rosterLabels, speakerLabel } from "../speakerLabel";
 import {
   processingSteps,
   stepLine,
@@ -40,6 +40,8 @@ import Tick from "./Tick";
 import Toggle from "./Toggle";
 import type { AiJobType } from "../aiJobs";
 import type { SettingsGroup } from "../views/SettingsSheet";
+import { LINES_SHOWN, phrasePattern } from "../../../shared/search";
+import type { SearchHit, TranscriptMatch } from "../../../shared/search";
 import type {
   ActionItem,
   AudioSetupStatus,
@@ -57,7 +59,10 @@ interface Props {
   recs: RecordingMeta[] | null;
   /** the meeting open beside the list, if one is */
   activeId: string | null;
-  onOpen: (id: string) => void;
+  /** opens a meeting; with `found`, at a line a search result names */
+  onOpen: (id: string, found?: FoundLine) => void;
+  /** the search field's text changed */
+  onSearchEdit: () => void;
   /** first sentence of each meeting's summary, by recording id; null when
    *  the meeting has no summary */
   snippets: Record<string, string | null>;
@@ -98,6 +103,16 @@ interface Props {
   onOpenSettings: (group: SettingsGroup) => void;
 }
 
+/** a transcript line opened from a search result */
+export interface FoundLine {
+  /** the phrase that was searched */
+  query: string;
+  /** the line's place in the transcript and the second it starts at, as the
+   *  search read them */
+  line: number;
+  start: number;
+}
+
 export interface SidebarHandle {
   focusSearch: () => void;
   showUpcoming: () => void;
@@ -109,6 +124,16 @@ type Status = "all" | "done" | "todo";
 
 /** how many upcoming meetings show before "Show all" */
 const UPCOMING_SHOWN = 2;
+
+/** typing waits this long (ms) for a pause before spoken words are searched */
+const SEARCH_PAUSE = 150;
+
+/** Enter on a button inside a meeting's row presses that button and does not
+ * also open the row. Every other key goes on, so the app's shortcuts work
+ * from the button too. */
+const ownEnter = (e: { key: string; stopPropagation(): void }) => {
+  if (e.key === "Enter") e.stopPropagation();
+};
 
 function modelName(repo: string): string {
   return repo.split("/").pop() ?? repo;
@@ -127,6 +152,7 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     recs,
     activeId,
     onOpen,
+    onSearchEdit,
     snippets,
     actions,
     onActionDone,
@@ -173,6 +199,14 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
   const [options, setOptions] = useState(false);
   const [allUpcoming, setAllUpcoming] = useState(false);
   const [calBusy, setCalBusy] = useState(false);
+  // the meetings the phrase was said in, by id, as the last finished search
+  // of saved transcripts found them
+  const [said, setSaid] = useState<{
+    phrase: string;
+    byId: Map<string, TranscriptMatch>;
+  } | null>(null);
+  // meetings whose matching lines are all listed, not only the first few
+  const [opened, setOpened] = useState<string[]>([]);
   const searchRef = useRef<HTMLInputElement>(null);
   const upcomingRef = useRef<HTMLDivElement>(null);
   const optionsRef = useRef<HTMLDivElement>(null);
@@ -182,13 +216,21 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     setTicked(new Set());
   };
 
+  const editSearch = (text: string) => {
+    setQuery(text);
+    setOpened([]);
+    onSearchEdit();
+  };
+
   useImperativeHandle(ref, () => ({
     focusSearch: () => searchRef.current?.focus(),
     showUpcoming: () => {
-      // Up next is part of the Meetings list, and must be on screen before
-      // it can be scrolled to and focused
+      // Up next is part of the Meetings list and a search hides it, so the
+      // list is shown and the search ended, and both are drawn, before it
+      // can be scrolled to and focused
       flushSync(() => {
         showMode("meetings");
+        editSearch("");
         setAllUpcoming(true);
       });
       upcomingRef.current?.scrollIntoView({ block: "start" });
@@ -219,6 +261,34 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
       window.removeEventListener("keydown", onKey);
     };
   }, [options]);
+
+  const phrase = query.trim();
+  const spoken = useMemo(() => phrasePattern(phrase) !== null, [phrase]);
+
+  // Spoken words are searched in the main process, which holds the saved
+  // transcripts. The search runs again when the list of meetings changes (a
+  // new, deleted or rewritten transcript), and the newest answer wins: an
+  // older one can come back after the phrase changed.
+  const searchRun = useRef(0);
+  const searched = useRef("");
+  useEffect(() => {
+    const run = ++searchRun.current;
+    if (!spoken) {
+      searched.current = "";
+      setSaid(null);
+      return;
+    }
+    const timer = setTimeout(
+      async () => {
+        searched.current = phrase;
+        const matches = await api.searchTranscripts(phrase, opened);
+        if (run !== searchRun.current) return;
+        setSaid({ phrase, byId: new Map(matches.map((m) => [m.id, m])) });
+      },
+      searched.current === phrase ? 0 : SEARCH_PAUSE,
+    );
+    return () => clearTimeout(timer);
+  }, [phrase, spoken, recs, opened]);
 
   const loopback = audio?.mode === "loopback";
 
@@ -270,30 +340,47 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     if (title) onRename(id, title);
   };
 
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
+  // what the last search found stays up while the next one runs, so the list
+  // does not empty between two letters
+  const lines = spoken ? said : null;
+  const searching = spoken && said?.phrase !== phrase;
+
+  const named = (r: RecordingMeta) => {
+    const q = phrase.toLowerCase();
+    return (
+      r.title.toLowerCase().includes(q) ||
+      (r.speakers ?? []).some((s) => s.toLowerCase().includes(q)) ||
+      (r.invitees ?? []).some((s) => s.toLowerCase().includes(q))
+    );
+  };
+
+  // the meetings in the list, and how many more a search would list from
+  // outside the date range
+  const { shown, outside } = useMemo(() => {
     const days =
       range === "7d" ? 7 : range === "30d" ? 30 : range === "90d" ? 90 : null;
     const cutoff = days ? Date.now() - days * 86_400_000 : null;
-    return (recs ?? []).filter((r) => {
+    const shown: RecordingMeta[] = [];
+    let outside = 0;
+    for (const r of recs ?? []) {
+      if (status === "done" && !r.hasTranscript) continue;
+      if (status === "todo" && r.hasTranscript) continue;
+      if (phrase && !named(r) && !lines?.byId.has(r.id)) continue;
       const t = new Date(r.createdAt).getTime();
-      if (cutoff !== null && t < cutoff) return false;
-      if (range === "custom") {
-        if (fromDate && t < new Date(fromDate).getTime()) return false;
-        // inclusive end day
-        if (toDate && t >= new Date(toDate).getTime() + 86_400_000)
-          return false;
-      }
-      if (status === "done" && !r.hasTranscript) return false;
-      if (status === "todo" && r.hasTranscript) return false;
-      if (!q) return true;
-      return (
-        r.title.toLowerCase().includes(q) ||
-        (r.speakers ?? []).some((s) => s.toLowerCase().includes(q)) ||
-        (r.invitees ?? []).some((s) => s.toLowerCase().includes(q))
-      );
-    });
-  }, [recs, query, status, range, fromDate, toDate]);
+      const inRange =
+        range === "custom"
+          ? !(fromDate && t < new Date(fromDate).getTime()) &&
+            // inclusive end day
+            !(toDate && t >= new Date(toDate).getTime() + 86_400_000)
+          : cutoff === null || t >= cutoff;
+      if (inRange) shown.push(r);
+      else if (phrase) outside++;
+    }
+    return { shown, outside };
+  }, [recs, phrase, lines, status, range, fromDate, toDate]);
+
+  const openAt = (id: string, phrase: string, hit: SearchHit) =>
+    onOpen(id, { query: phrase, line: hit.line, start: hit.start });
 
   const open = useMemo(() => openCount(recs ?? [], actions), [recs, actions]);
   const groups = useMemo(
@@ -348,10 +435,10 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
             placeholder={
               mode === "actions"
                 ? "Search open action items"
-                : "Search meetings and people"
+                : "Search meetings, people, words"
             }
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => editSearch(e.target.value)}
           />
         </label>
 
@@ -523,7 +610,8 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
 
       {/* hidden, not removed: the list keeps its place and an open rename */}
       <div className="side-scroll" hidden={mode !== "meetings"}>
-        <section ref={upcomingRef} aria-label="Up next">
+        {/* a search has the list to itself */}
+        <section ref={upcomingRef} aria-label="Up next" hidden={!!phrase}>
           <div className="sec-row">
             <p className="sec-h">Up next</p>
             <button
@@ -705,11 +793,13 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
 
           {recs !== null && recs.length > 0 && shown.length === 0 && (
             <p className="side-note">
-              {query.trim()
-                ? `Nothing matches “${query}” in this date range.`
-                : range === "all"
-                  ? "No recordings match the current filter."
-                  : "No recordings in this date range - widen it above."}
+              {searching
+                ? "Searching what was said…"
+                : phrase
+                  ? `Nothing matches “${query}” in this date range.`
+                  : range === "all"
+                    ? "No recordings match the current filter."
+                    : "No recordings in this date range - widen it above."}
             </p>
           )}
 
@@ -726,6 +816,16 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
             const names = rosterLabels(r.speakers ?? [], voicesNamed);
             const count = names.length ? "" : headcount(r, voicesNamed);
             const snippet = snippets[r.id];
+            const match = lines?.byId.get(r.id);
+            const all = opened.includes(r.id);
+            // cut here as well, so Show fewer does not wait for a search
+            const listed =
+              match?.hits.slice(0, all ? undefined : LINES_SHOWN) ?? [];
+            const unlisted = (match?.total ?? 0) - listed.length;
+            // a meeting listed only for what was said in it opens there
+            const first = match && !named(r) ? match.hits[0] : undefined;
+            const open = () =>
+              first ? openAt(r.id, lines!.phrase, first) : onOpen(r.id);
             return (
               <div key={r.id}>
                 {header}
@@ -734,8 +834,8 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                   role="button"
                   tabIndex={0}
                   aria-current={r.id === activeId ? "true" : undefined}
-                  onClick={() => onOpen(r.id)}
-                  onKeyDown={(e) => e.key === "Enter" && onOpen(r.id)}
+                  onClick={open}
+                  onKeyDown={(e) => e.key === "Enter" && open()}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     showMenu(r);
@@ -810,13 +910,61 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                         <i />
                       </span>
                     </span>
-                  ) : snippet ? (
+                  ) : match ? null : snippet ? (
                     <i className="mrow-snip" dir={textDir(snippet)}>
                       {snippet}
                     </i>
                   ) : !r.hasTranscript ? (
                     <span className="mrow-none">Not transcribed</span>
                   ) : null}
+                  {match && (
+                    <span className="mrow-hits">
+                      {listed.map((h) => (
+                        <button
+                          key={h.line}
+                          className="mrow-hit"
+                          title="Open the meeting at this line"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openAt(r.id, lines!.phrase, h);
+                          }}
+                          onKeyDown={ownEnter}
+                        >
+                          <time>{fmtTs(h.start)}</time>
+                          <span dir={textDir(h.parts.join(""))}>
+                            <bdi>{speakerLabel(h.speaker, h.cluster)}</bdi>
+                            {": "}
+                            {h.parts.map((part, i) =>
+                              i % 2 ? <mark key={i}>{part}</mark> : part,
+                            )}
+                          </span>
+                        </button>
+                      ))}
+                      {(all ? listed.length > LINES_SHOWN : unlisted > 0) && (
+                        <span className="mrow-rest">
+                          {all && unlisted > 0 && (
+                            <>{unlisted} more are not listed · </>
+                          )}
+                          <button
+                            className="link"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpened((ids) =>
+                                all
+                                  ? ids.filter((id) => id !== r.id)
+                                  : [...ids, r.id],
+                              );
+                            }}
+                            onKeyDown={ownEnter}
+                          >
+                            {all
+                              ? "Show fewer"
+                              : `${unlisted} more in this meeting`}
+                          </button>
+                        </span>
+                      )}
+                    </span>
+                  )}
                   <button
                     className="icon mrow-more"
                     title="Actions"
@@ -832,6 +980,17 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
               </div>
             );
           })}
+
+          {phrase && !searching && outside > 0 && (
+            <p className="side-note">
+              {outside} {shown.length > 0 && "more "}
+              {outside === 1 ? "meeting matches" : "meetings match"} outside
+              this date range.{" "}
+              <button className="link" onClick={() => setRange("all")}>
+                Search all time
+              </button>
+            </p>
+          )}
         </section>
       </div>
 
