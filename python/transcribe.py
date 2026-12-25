@@ -793,7 +793,7 @@ def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
         except Exception as e:
             msg = str(e)
             if "gated" in msg.lower() or "401" in msg or "403" in msg:
-                diar_error = "Hugging Face token missing or model terms not accepted (Settings → Speakers)"
+                diar_error = "Hugging Face token missing or model terms not accepted (Settings → Speaker identification)"
             else:
                 diar_error = f"{type(e).__name__}: {msg}"[:300]
             emit(type="log", message=f"diarization skipped: {diar_error}")

@@ -181,6 +181,9 @@ export function useRecorder() {
   const start = useCallback(
     async (
       micId: string,
+      // false records the mic alone on either route: the direct tap takes no
+      // device, so a missing device id cannot be what switches it off
+      captureSystem: boolean,
       systemId: string | null,
       screenSourceId: string | null = null,
     ) => {
@@ -200,8 +203,9 @@ export function useRecorder() {
           "mic",
         );
         // loopback needs no device pick; BlackHole does
-        const systemSource =
-          mode === "loopback"
+        const systemSource = !captureSystem
+          ? null
+          : mode === "loopback"
             ? ({ loopback: true } as const)
             : systemId
               ? { deviceId: systemId }

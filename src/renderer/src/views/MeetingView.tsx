@@ -4,7 +4,9 @@ import { api } from "../api";
 import { summaryClipboardSections } from "../summaryClipboard";
 import { SPEAKER_COLORS } from "../speakerColors";
 import { meetingWhen } from "../days";
-import { processingSteps, type StepPlan } from "../steps";
+import { currentPlaces } from "../places";
+import { speakerLabel, TRACK_NAME } from "../speakerLabel";
+import { processingSteps, type StepRun } from "../steps";
 import { textDir } from "../textDir";
 import MeetingPlayer, {
   type PlayerHandle,
@@ -30,7 +32,8 @@ interface Props {
   notice?: AiNotice;
   /** transcription progress for this recording (owned by App) */
   progress?: TranscribeProgress;
-  plan: StepPlan;
+  /** what is known of the running job's optional steps (owned by App) */
+  run?: StepRun;
   onGenerate: () => void;
   onLint: () => void;
   onRename: (title: string) => void;
@@ -40,8 +43,6 @@ interface Props {
   onSpeakersRenamed: () => void;
   onTranscribe: () => void;
 }
-
-const TRACK_NAME = { mic: "Mic", system: "Call audio" } as const;
 
 /** what the running step is busy with, when the transcriber says */
 function stepDetail(p: TranscribeProgress): string {
@@ -57,7 +58,7 @@ export default function MeetingView({
   job,
   notice,
   progress,
-  plan,
+  run,
   onGenerate,
   onLint,
   onRename,
@@ -78,7 +79,7 @@ export default function MeetingView({
   const playerRef = useRef<PlayerHandle | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  const steps = processingSteps(progress, plan);
+  const steps = processingSteps(progress, run);
 
   useEffect(() => {
     let live = true;
@@ -115,6 +116,7 @@ export default function MeetingView({
     list.forEach((s, i) => {
       const lane = byName.get(s.speaker) ?? {
         name: s.speaker,
+        label: speakerLabel(s.speaker, s.cluster),
         total: 0,
         turns: 0,
         segs: [],
@@ -130,6 +132,10 @@ export default function MeetingView({
       duration,
     };
   }, [segs, rec.durationSec]);
+
+  // a summary names its action items' owners as the transcript stored them
+  const labelOf = (name: string) =>
+    lanes.find((l) => l.name === name)?.label ?? speakerLabel(name);
 
   const colorOf = (name: string) =>
     SPEAKER_COLORS[
@@ -270,7 +276,7 @@ export default function MeetingView({
                     style={{ "--sc": colorOf(l.name) } as CSSProperties}
                   >
                     <i className="by-dot" />
-                    <bdi>{l.name}</bdi>{" "}
+                    <bdi>{l.label}</bdi>{" "}
                     {spoken > 0 ? `${Math.round((l.total / spoken) * 100)}%` : ""}
                   </span>
                 ))
@@ -355,7 +361,7 @@ export default function MeetingView({
 
           {progress?.phase === "error" && (
             <div className="warn-banner">
-              Transcription failed: {progress.message}
+              Transcription failed: {currentPlaces(progress.message ?? "")}
             </div>
           )}
 
@@ -414,7 +420,11 @@ export default function MeetingView({
                       <ul className="list acts">
                         {summary.actionItems.map((a, i) => (
                           <li key={i} dir={textDir(a.text)}>
-                            {a.owner && <b>{a.owner} </b>}
+                            {a.owner && (
+                              <b>
+                                <bdi>{labelOf(a.owner)}</bdi>{" "}
+                              </b>
+                            )}
                             {a.text}
                           </li>
                         ))}
@@ -512,7 +522,8 @@ export default function MeetingView({
               />
               {rec.diarization && rec.diarization !== "ok" && (
                 <p className="hint">
-                  Speaker identification skipped: {rec.diarization}
+                  Speaker identification skipped:{" "}
+                  {currentPlaces(rec.diarization)}
                 </p>
               )}
             </section>

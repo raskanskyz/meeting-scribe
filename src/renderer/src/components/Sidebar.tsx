@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  Fragment,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -23,7 +24,9 @@ import {
   startedAt,
 } from "../days";
 import { langName } from "../fmt";
-import { processingSteps, stepLine, type StepPlan } from "../steps";
+import { currentPlaces } from "../places";
+import { rosterLabels } from "../speakerLabel";
+import { processingSteps, stepLine, type StepRun } from "../steps";
 import { textDir } from "../textDir";
 import { eventPeople, provider, startsIn } from "../upcoming";
 import Toggle from "./Toggle";
@@ -46,11 +49,13 @@ interface Props {
   /** the meeting open beside the list, if one is */
   activeId: string | null;
   onOpen: (id: string) => void;
-  /** first sentence of each meeting's summary, by recording id */
-  snippets: Record<string, string>;
+  /** first sentence of each meeting's summary, by recording id; null when
+   *  the meeting has no summary */
+  snippets: Record<string, string | null>;
   progress: Record<string, TranscribeProgress>;
+  /** what is known of each running job's optional steps, by recording id */
+  runs: Record<string, StepRun>;
   aiJobs: Record<string, AiJobType | undefined>;
-  plan: StepPlan;
   onTranscribe: (id: string, lang: string) => void;
   onRename: (id: string, title: string) => void;
   onRemoved: (id: string) => void;
@@ -61,6 +66,8 @@ interface Props {
   onNewRecording: () => void;
   onShowRecording: () => void;
   onRecordEvent: (title: string, invitees: string[]) => void;
+  /** fills the recording page from a calendar event without starting */
+  onPrepareEvent: (title: string, invitees: string[]) => void;
   devices: MediaDeviceInfo[];
   micId: string;
   setMicId: (id: string) => void;
@@ -102,8 +109,8 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     onOpen,
     snippets,
     progress,
+    runs,
     aiJobs,
-    plan,
     onTranscribe,
     onRename,
     onRemoved,
@@ -113,6 +120,7 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     onNewRecording,
     onShowRecording,
     onRecordEvent,
+    onPrepareEvent,
     devices,
     micId,
     setMicId,
@@ -259,9 +267,10 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
   const events = calendar?.events ?? [];
   const upcoming = allUpcoming ? events : events.slice(0, UPCOMING_SHOWN);
 
-  const who = (r: RecordingMeta) => {
-    if (r.speakers?.length) return r.speakers.join(", ");
-    const count = r.invitees?.length ?? r.attendees;
+  const headcount = (r: RecordingMeta, voicesNamed: boolean) => {
+    // the saved count is the roster's length: where no voice was told apart
+    // it counts tracks, not people
+    const count = r.invitees?.length ?? (voicesNamed ? r.attendees : undefined);
     return count == null ? "" : `${count} attendee${count === 1 ? "" : "s"}`;
   };
 
@@ -442,6 +451,16 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                 {allUpcoming ? `Join ${provider(e.videoLink)}` : "Join"}
               </button>
             );
+            const prepare = (
+              <button
+                className="link"
+                title="Fill in this meeting's title and attendees on the recording page, without starting"
+                disabled={live}
+                onClick={() => onPrepareEvent(e.title, eventPeople(e))}
+              >
+                Prepare
+              </button>
+            );
             return (
               <div className="up" key={e.id}>
                 <span className="up-text">
@@ -452,21 +471,32 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                     {eventWhen(e)}
                     {!allUpcoming && e.videoLink && " · "}
                     {!allUpcoming && join}
+                    {!allUpcoming && " · "}
+                    {!allUpcoming && prepare}
                     {allUpcoming && e.myStatus === "pending" && (
                       <> · awaiting reply</>
                     )}
                   </small>
-                  {allUpcoming && (join || e.attendees.length > 0) && (
+                  {allUpcoming && (
                     <small>
                       {join}
-                      {join && e.attendees.length > 0 && " · "}
-                      {e.attendees.length > 0 &&
-                        `${e.attendees.length} attendees`}
+                      {join && " · "}
+                      {prepare}
                     </small>
                   )}
-                  {allUpcoming && e.organizer && (
-                    <small>by {e.organizer}</small>
-                  )}
+                  {allUpcoming &&
+                    (e.attendees.length > 0 || e.organizer) && (
+                      <small>
+                        {e.attendees.length > 0 &&
+                          `${e.attendees.length} attendees`}
+                        {e.attendees.length > 0 && e.organizer && " · "}
+                        {e.organizer && (
+                          <>
+                            by <bdi>{e.organizer}</bdi>
+                          </>
+                        )}
+                      </small>
+                    )}
                 </span>
                 <button
                   className="up-btn"
@@ -555,14 +585,16 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
 
           {shown.map((r) => {
             const p = progress[r.id];
-            const steps = processingSteps(p, plan);
+            const steps = processingSteps(p, runs[r.id]);
             const now = steps?.find((s) => s.state === "now");
             const start = startedAt(r);
             const group = groupLabel(start);
             const header =
               group !== lastGroup ? <p className="sec-h">{group}</p> : null;
             lastGroup = group;
-            const people = who(r);
+            const voicesNamed = r.diarization === "ok";
+            const names = rosterLabels(r.speakers ?? [], voicesNamed);
+            const count = names.length ? "" : headcount(r, voicesNamed);
             const snippet = snippets[r.id];
             return (
               <div key={r.id}>
@@ -603,8 +635,20 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                   )}
                   <small className="mrow-meta">
                     {rowTime(start)} · {minutes(r.durationSec)}
-                    {people && (
-                      <span title={r.invitees?.join(", ")}> · {people}</span>
+                    {(names.length > 0 || count) && (
+                      <span title={r.invitees?.join(", ")}>
+                        {" · "}
+                        {count}
+                        {/* each name on its own: a Hebrew name beside an
+                            English one, a comma or a time would otherwise
+                            trade places with it */}
+                        {names.map((n, i) => (
+                          <Fragment key={i}>
+                            {i > 0 && ", "}
+                            <bdi>{n}</bdi>
+                          </Fragment>
+                        ))}
+                      </span>
                     )}
                     {r.audioDeletedAt && <> · transcript only</>}
                   </small>
@@ -627,7 +671,7 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                     </span>
                   ) : p?.phase === "error" ? (
                     <span className="mrow-fail">
-                      Transcription failed: {p.message}
+                      Transcription failed: {currentPlaces(p.message ?? "")}
                     </span>
                   ) : aiJobs[r.id] ? (
                     <span className="mrow-job">

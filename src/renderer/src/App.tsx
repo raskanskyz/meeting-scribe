@@ -4,6 +4,7 @@ import {
   DIARIZE_MODEL,
   type AudioSetupStatus,
   type CalendarResult,
+  type DownloadProgress,
   type RecordingMeta,
   type ScreenSource,
   type Settings,
@@ -17,7 +18,13 @@ import SetupWizard from "./views/SetupWizard";
 import Sidebar, { type SidebarHandle } from "./components/Sidebar";
 import RecordBar from "./components/RecordBar";
 import type { AiJobType, AiNotice } from "./aiJobs";
-import type { StepPlan } from "./steps";
+import { modalOpen } from "./modalFocus";
+import {
+  nextProgress,
+  stepRun,
+  type StepPlan,
+  type StepRun,
+} from "./steps";
 
 type Page = "meeting" | "recording";
 
@@ -33,7 +40,9 @@ export default function App() {
   const [page, setPage] = useState<Page>("meeting");
   const [openId, setOpenId] = useState<string | null>(null);
   const [recs, setRecs] = useState<RecordingMeta[] | null>(null);
-  const [snippets, setSnippets] = useState<Record<string, string>>({});
+  const [snippets, setSnippets] = useState<Record<string, string | null>>(
+    {},
+  );
   const [calendar, setCalendar] = useState<CalendarResult | null>(null);
   const [sheet, setSheet] = useState<SettingsGroup | null>(null);
   const sidebar = useRef<SidebarHandle>(null);
@@ -64,6 +73,39 @@ export default function App() {
   const [txProgress, setTxProgress] = useState<
     Record<string, TranscribeProgress>
   >({});
+  // what each running job's optional steps were due to do and were seen doing
+  const [txRuns, setTxRuns] = useState<Record<string, StepRun>>({});
+  const planRef = useRef<StepPlan>({
+    speakers: false,
+    polish: false,
+    summarize: false,
+  });
+  // every progress event passes through here, the first one the window writes
+  // itself included; `ifNew` leaves a job that has already reported alone
+  const noteProgress = useCallback((p: TranscribeProgress, ifNew = false) => {
+    const id = p.recordingId;
+    setTxProgress((prev) =>
+      ifNew && prev[id]
+        ? prev
+        : { ...prev, [id]: nextProgress(prev[id], p) },
+    );
+    setTxRuns((prev) => {
+      if (ifNew && prev[id]) return prev;
+      if (p.phase === "done" || p.phase === "error") {
+        if (!prev[id]) return prev;
+        const { [id]: _ended, ...rest } = prev;
+        return rest;
+      }
+      const run = stepRun(prev[id], p, planRef.current);
+      return run === prev[id] ? prev : { ...prev, [id]: run };
+    });
+  }, []);
+
+  // model downloads outlive the Settings sheet that starts them: closing it
+  // must not forget a download in flight or the error it ended with
+  const [modelProgress, setModelProgress] = useState<
+    Record<string, DownloadProgress>
+  >({});
 
   // a start requested from outside the recording page (list button, toast,
   // tray, ⌘R) - the page picks it up and runs its normal flow, screen picker
@@ -91,6 +133,16 @@ export default function App() {
 
   const openRec = recs?.find((r) => r.id === openId) ?? null;
 
+  // list rows show the first sentence of each summary; null marks a meeting
+  // read and found without one. A summary is read once and again after the
+  // job that rewrites it
+  const snippetsRead = useRef<Set<string>>(new Set());
+  const [snippetEpoch, setSnippetEpoch] = useState(0);
+  const rereadSnippet = useCallback((id: string) => {
+    snippetsRead.current.delete(id);
+    setSnippetEpoch((n) => n + 1);
+  }, []);
+
   const pickedFirst = useRef(false);
   // the newest read wins: an older one can come back after the folder changed
   const listRead = useRef(0);
@@ -101,36 +153,55 @@ export default function App() {
     return list;
   }, []);
 
-  // the list is always on screen, so it follows the recordings folder the
-  // moment Settings changes it; another folder starts at its newest meeting
+  // The list is always on screen, so it follows the recordings folder the
+  // moment Settings changes it; another folder starts at its own first
+  // screen. What was read from one folder is shown only for that folder:
+  // another folder can hold a recording with the same id. Changing folders
+  // empties what was read and takes a new number, which a read still in
+  // flight compares before it stores anything.
+  const folderRead = useRef(0);
   const recordingsDir = settings?.recordingsDir;
   const listedDir = useRef(recordingsDir);
   useEffect(() => {
     if (listedDir.current !== undefined && listedDir.current !== recordingsDir) {
+      folderRead.current += 1;
       pickedFirst.current = false;
+      snippetsRead.current = new Set();
+      setSnippets({});
+      setOpenId(null);
       setRecs(null);
     }
     listedDir.current = recordingsDir;
     void refreshRecs();
   }, [refreshRecs, libEpoch, recordingsDir]);
 
-  // the first screen opens the newest meeting that can be read
+  // The first screen opens the newest meeting that has a summary to read; a
+  // newer one still waiting for its summary does not take that place. With no
+  // summary anywhere it is the newest transcript, then the newest recording.
   useEffect(() => {
     if (!recs || pickedFirst.current) return;
+    if (openId) {
+      // a meeting opened by hand, or just recorded, is where the reader is
+      pickedFirst.current = true;
+      return;
+    }
+    let first: RecordingMeta | undefined;
+    for (const r of recs) {
+      if (!r.hasTranscript) continue;
+      const snippet = snippets[r.id];
+      if (snippet === undefined) return; // its summary has not been read yet
+      if (snippet !== null) {
+        first = r;
+        break;
+      }
+    }
     pickedFirst.current = true;
-    const first = recs.find((r) => r.hasTranscript) ?? recs[0];
+    first ??= recs.find((r) => r.hasTranscript) ?? recs[0];
     if (first) setOpenId(first.id);
-  }, [recs]);
+  }, [recs, snippets, openId]);
 
-  // list rows show the first sentence of each summary; a summary is read once
-  // and again after the job that rewrites it
-  const snippetsRead = useRef<Set<string>>(new Set());
-  const [snippetEpoch, setSnippetEpoch] = useState(0);
-  const rereadSnippet = useCallback((id: string) => {
-    snippetsRead.current.delete(id);
-    setSnippetEpoch((n) => n + 1);
-  }, []);
   useEffect(() => {
+    const folder = folderRead.current;
     const todo = (recs ?? []).filter(
       (r) => r.hasTranscript && !snippetsRead.current.has(r.id),
     );
@@ -138,9 +209,10 @@ export default function App() {
     void (async () => {
       for (const r of todo) {
         const summary = await api.getSummary(r.id);
-        const text = summary ? firstSentence(summary.executiveSummary) : "";
+        if (folder !== folderRead.current) return;
+        const text = summary ? firstSentence(summary.executiveSummary) : null;
         setSnippets((prev) =>
-          (prev[r.id] ?? "") === text ? prev : { ...prev, [r.id]: text },
+          prev[r.id] === text ? prev : { ...prev, [r.id]: text },
         );
       }
     })();
@@ -219,8 +291,17 @@ export default function App() {
         .then((list) => setSpeakerModelReady(list.includes(DIARIZE_MODEL)));
     void read();
     return api.onModelProgress((p) => {
+      setModelProgress((prev) => ({ ...prev, [p.repo]: p }));
       if (p.done && !p.error) void read();
     });
+  }, []);
+
+  const downloadModel = useCallback((repo: string) => {
+    setModelProgress((prev) => ({
+      ...prev,
+      [repo]: { repo, pct: 0, done: false },
+    }));
+    api.downloadModel(repo);
   }, []);
 
   // only the BlackHole route depends on a device being present; the system
@@ -233,11 +314,7 @@ export default function App() {
   useEffect(
     () =>
       api.onTranscribeProgress((p) => {
-        // progress events don't carry the phase, so merge them into the last one
-        setTxProgress((prev) => ({
-          ...prev,
-          [p.recordingId]: p.phase ? p : { ...prev[p.recordingId], ...p },
-        }));
+        noteProgress(p);
         // the transcript, speaker names and summary land on disk at these points
         if (
           p.phase === "linting" ||
@@ -249,7 +326,7 @@ export default function App() {
           if (p.phase === "done") rereadSnippet(p.recordingId);
         }
       }),
-    [rereadSnippet],
+    [noteProgress, rereadSnippet],
   );
 
   const refreshScreenSources = useCallback(async () => {
@@ -289,6 +366,7 @@ export default function App() {
       try {
         await recorder.start(
           micId,
+          captureSystem,
           captureSystem && systemId ? systemId : null,
           screenSrc,
         );
@@ -313,15 +391,13 @@ export default function App() {
     // main starts transcribing the moment a recording is saved, but its first
     // progress event waits for the transcriber to launch; without this the
     // page would offer Transcribe for a job that is already running
-    setTxProgress((prev) =>
-      prev[id] ? prev : { ...prev, [id]: { recordingId: id, phase: "loading" } },
-    );
+    noteProgress({ recordingId: id, phase: "loading" }, true);
     setTitle("");
     setInvitees([]);
     await refreshRecs();
     setOpenId(id);
     setPage("meeting");
-  }, [recorder, title, invitees, refreshRecs]);
+  }, [recorder, title, invitees, refreshRecs, noteProgress]);
 
   const discardRecording = useCallback(async () => {
     if (recorder.status !== "recording" && recorder.status !== "paused") return;
@@ -409,12 +485,21 @@ export default function App() {
       navigator.mediaDevices.removeEventListener("devicechange", enumerate);
   }, [enumerate]);
 
+  // A start asked for while Settings is open closes the sheet first: the
+  // screen picker would otherwise open underneath it, armed and out of sight.
+  // Text fields there save on blur, and closing unmounts them without one.
+  const closeSheet = useCallback(() => {
+    if (sheetOpen) (document.activeElement as HTMLElement | null)?.blur();
+    setSheet(null);
+  }, [sheetOpen]);
+
   // every start outside the recording page goes through that page's own Start
   // flow, so the screen picker is never skipped
   const requestStart = useCallback(() => {
+    closeSheet();
     setPage("recording");
     setAutoStart(true);
-  }, []);
+  }, [closeSheet]);
 
   // a "meeting starting soon" toast lands on the recording page, prefilled;
   // its "Start recording" button additionally opens the screen picker
@@ -426,11 +511,12 @@ export default function App() {
         setInvitees(p.invitees);
         setPage("recording");
         if (p.start) {
+          closeSheet();
           if (p.skipPicker) setLinkStart(true);
           else setAutoStart(true);
         }
       }),
-    [],
+    [closeSheet],
   );
 
   // tray menu + app menu (⌘R sends 'toggle')
@@ -452,6 +538,7 @@ export default function App() {
     if (!onboarded) return;
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (modalOpen()) return;
       const go: Record<string, () => void> = {
         "1": () => setPage("recording"),
         "2": () => sidebar.current?.focusSearch(),
@@ -484,13 +571,13 @@ export default function App() {
     [mergeMeta],
   );
 
-  const transcribe = useCallback((id: string, lang?: string) => {
-    setTxProgress((prev) => ({
-      ...prev,
-      [id]: { recordingId: id, phase: "loading" },
-    }));
-    api.startTranscribe(id, lang);
-  }, []);
+  const transcribe = useCallback(
+    (id: string, lang?: string) => {
+      noteProgress({ recordingId: id, phase: "loading" });
+      api.startTranscribe(id, lang);
+    },
+    [noteProgress],
+  );
 
   const removed = useCallback(
     async (id: string) => {
@@ -508,6 +595,7 @@ export default function App() {
       summarize: online && aiAvailable && !!settings?.autoSummarize,
     };
   }, [settings, aiAvailable, speakerModelReady]);
+  planRef.current = plan;
 
   if (!settings) return null;
 
@@ -542,8 +630,8 @@ export default function App() {
         }}
         snippets={snippets}
         progress={txProgress}
+        runs={txRuns}
         aiJobs={aiJobs}
-        plan={plan}
         onTranscribe={transcribe}
         onRename={rename}
         onRemoved={removed}
@@ -556,6 +644,11 @@ export default function App() {
           setTitle(eventTitle);
           setInvitees(people);
           requestStart();
+        }}
+        onPrepareEvent={(eventTitle, people) => {
+          setTitle(eventTitle);
+          setInvitees(people);
+          setPage("recording");
         }}
         devices={devices}
         micId={micId}
@@ -607,7 +700,7 @@ export default function App() {
             job={aiJobs[openRec.id]}
             notice={aiNotices[openRec.id]}
             progress={txProgress[openRec.id]}
-            plan={plan}
+            run={txRuns[openRec.id]}
             onGenerate={() => runAiJob(openRec.id, "summary")}
             onLint={() => runAiJob(openRec.id, "lint")}
             onRename={(next) => rename(openRec.id, next)}
@@ -631,6 +724,8 @@ export default function App() {
           recordScreen={recordScreen}
           setRecordScreen={setRecordScreen}
           recording={live}
+          modelProgress={modelProgress}
+          onDownloadModel={downloadModel}
         />
       )}
     </div>

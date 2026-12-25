@@ -1,5 +1,6 @@
 import { useEffect, useRef, type CSSProperties } from "react";
 import { fmtTs } from "../fmt";
+import { speakerLabel } from "../speakerLabel";
 import { textDir } from "../textDir";
 import type { TranscriptSegment } from "../../../shared/types";
 
@@ -51,6 +52,7 @@ export default function Transcript({
       {segs.map((s, i) => {
         const prev = segs[i - 1];
         const turn = !prev || prev.speaker !== s.speaker;
+        const who = speakerLabel(s.speaker, s.cluster);
         let cls = turn ? "seg turn" : "seg";
         if (playing.includes(i)) cls += " on";
         return (
@@ -68,7 +70,7 @@ export default function Transcript({
               title="Play from here"
               onClick={() => onSeek(s.start)}
             >
-              {turn && <b dir={textDir(s.speaker)}>{s.speaker}</b>}
+              {turn && <b dir={textDir(who)}>{who}</b>}
               <time>{fmtTs(s.start)}</time>
             </button>
             <span className="seg-text">{s.text}</span>

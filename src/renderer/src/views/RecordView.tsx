@@ -5,6 +5,7 @@ import LevelMeter from "../components/LevelMeter";
 import Toggle from "../components/Toggle";
 import { fmtClock, langName } from "../fmt";
 import type { useRecorder } from "../hooks/useRecorder";
+import { useModalFocus } from "../modalFocus";
 import type {
   AudioSetupStatus,
   ScreenSource,
@@ -143,16 +144,19 @@ export default function RecordView({
 
   // screen-source picker shown when Start is clicked with screen recording on
   const [picker, setPicker] = useState<ScreenSource[] | null>(null);
+  // Only the picker on screen may start a recording. Each Start takes a new
+  // number, and closing the picker by any route (Cancel, Esc, a pick) retires
+  // it, so a source refresh that answers afterwards starts nothing.
+  const pickerRequest = useRef(0);
+  const closePicker = useCallback(() => {
+    pickerRequest.current += 1;
+    setPicker(null);
+  }, []);
 
-  // Esc closes the source picker
+  // a recording that began another way (a link start) leaves nothing to pick
   useEffect(() => {
-    if (!picker) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPicker(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [picker]);
+    if (status !== "idle") closePicker();
+  }, [status, closePicker]);
 
   // one-click BlackHole install; success flips the checklist via devicechange
   const [bhBusy, setBhBusy] = useState(false);
@@ -189,20 +193,21 @@ export default function RecordView({
     // show the picker instantly with the names we already have, then fill in
     // thumbnails - capturing one per window is the slow part, and blocking the
     // modal on it made the click feel laggy
+    const request = ++pickerRequest.current;
     setPicker(screenSources);
     const res = await api.screenSources(true);
+    if (request !== pickerRequest.current) return;
     if (!res.sources.length) {
       // no permission - close and record without screen; the banner explains
-      setPicker((cur) => (cur ? null : cur));
+      closePicker();
       return void onStart(null);
     }
-    // don't clobber a pick the user already made from the instant list
-    setPicker((cur) => (cur ? res.sources : cur));
+    setPicker(res.sources);
   };
 
   const pickSource = (id: string | null) => {
     setPicked(picker?.find((s) => s.id === id) ?? null);
-    setPicker(null);
+    closePicker();
     if (id) setScreenSourceId(id); // remembered as the default for link starts
     onStart(id);
   };
@@ -503,56 +508,94 @@ export default function RecordView({
         <p className="hint">
           The mic and the call are saved as separate tracks.
           {settings.hideFromCapture &&
-            " This window is hidden from shared screens and screen recordings."}
+            " Meeting Scribe asks macOS to keep this window out of shared screens and recordings; some capture tools still show it."}
         </p>
       </div>
 
       {picker && (
-        <div className="modal-overlay" onClick={() => setPicker(null)}>
-          <div
-            className="modal"
-            role="dialog"
-            aria-label="What should be recorded?"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 className="modal-title">What should be recorded?</h2>
-            {picker.length === 0 ? (
-              <p className="hint modal-wait">Finding open windows…</p>
-            ) : (
-              <div className="src-grid">
-                {picker.map((s, i) => (
-                  <button
-                    key={s.id}
-                    className="src-item"
-                    autoFocus={i === 0}
-                    onClick={() => pickSource(s.id)}
-                  >
-                    {s.thumbnail ? (
-                      <img src={s.thumbnail} alt="" />
-                    ) : (
-                      <div className="src-thumb-loading" aria-hidden="true" />
-                    )}
-                    <div className="src-name">
-                      {s.kind === "screen" ? (
-                        <Monitor size={12} aria-hidden="true" />
-                      ) : (
-                        <AppWindow size={12} aria-hidden="true" />
-                      )}
-                      <span className="src-label">{s.name}</span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="modal-foot">
-              <button onClick={() => pickSource(null)}>
-                Record without screen
-              </button>
-              <button onClick={() => setPicker(null)}>Cancel</button>
-            </div>
-          </div>
-        </div>
+        <SourcePicker
+          sources={picker}
+          onPick={pickSource}
+          onCancel={closePicker}
+        />
       )}
+    </div>
+  );
+}
+
+function SourcePicker({
+  sources,
+  onPick,
+  onCancel,
+}: {
+  sources: ScreenSource[];
+  /** null = record without the screen */
+  onPick: (id: string | null) => void;
+  onCancel: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  useModalFocus(box);
+
+  // Enter picks the first source: it takes the keyboard as soon as it is
+  // listed, unless the keyboard has already moved inside the dialog
+  const first = sources[0]?.id;
+  useEffect(() => {
+    if (document.activeElement === box.current)
+      box.current?.querySelector<HTMLElement>(".src-item")?.focus();
+  }, [first]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+
+  return (
+    <div className="modal-overlay" onClick={onCancel}>
+      <div
+        className="modal"
+        ref={box}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="What should be recorded?"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 className="modal-title">What should be recorded?</h2>
+        {sources.length === 0 ? (
+          <p className="hint modal-wait">Finding open windows…</p>
+        ) : (
+          <div className="src-grid">
+            {sources.map((s) => (
+              <button
+                key={s.id}
+                className="src-item"
+                onClick={() => onPick(s.id)}
+              >
+                {s.thumbnail ? (
+                  <img src={s.thumbnail} alt="" />
+                ) : (
+                  <div className="src-thumb-loading" aria-hidden="true" />
+                )}
+                <div className="src-name">
+                  {s.kind === "screen" ? (
+                    <Monitor size={12} aria-hidden="true" />
+                  ) : (
+                    <AppWindow size={12} aria-hidden="true" />
+                  )}
+                  <span className="src-label">{s.name}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="modal-foot">
+          <button onClick={() => onPick(null)}>Record without screen</button>
+          <button onClick={onCancel}>Cancel</button>
+        </div>
+      </div>
     </div>
   );
 }

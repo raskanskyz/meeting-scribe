@@ -1,108 +1,200 @@
 // node tests/steps.test.ts
 // Intent: a recording's processing is shown as four named steps - Transcribe,
-// Name speakers, Polish, Summarize - instead of one bar (the redesign's brief).
+// Name speakers, Polish, Summarize - instead of one bar (the redesign's brief),
+// and a step that did not run reads as off, never as done (review of the
+// redesign: "merging" arrives whether or not speakers were named).
 import assert from "node:assert/strict";
 import {
+  nextProgress,
   processingSteps,
   stepLine,
+  stepRun,
   type StepPlan,
+  type StepRun,
 } from "../src/renderer/src/steps.ts";
+
+type Event = Parameters<typeof stepRun>[1];
+
+// The states of the four steps after each event, folded the way the window
+// folds a job's events.
+function shown(events: Event[], plan: StepPlan | ((i: number) => StepPlan)) {
+  let progress: Event | undefined;
+  let run: StepRun | undefined;
+  return events.map((e, i) => {
+    progress = nextProgress(progress, e);
+    run = stepRun(run, e, typeof plan === "function" ? plan(i) : plan);
+    const steps = processingSteps(progress, run);
+    return steps && steps.map((s) => s.state).join(" ");
+  });
+}
 
 const all: StepPlan = { speakers: true, polish: true, summarize: true };
 
-// transcribe.py reports the mic track's percent while its phase is "transcribing"
-const micAt62 = processingSteps(
-  { phase: "transcribing", track: "mic", pct: 62.4 },
-  all,
-);
-assert.deepEqual(micAt62, [
-  { name: "Transcribe", state: "now", pct: 62 },
-  { name: "Name speakers", state: "next" },
-  { name: "Polish", state: "next" },
-  { name: "Summarize", state: "next" },
+// Events read from a real 46-second recording transcribed with "Name speakers
+// by voice" off. The transcriber sends the same events when naming is on and
+// it finds nothing to name: no "diarizing", then "merging" all the same.
+const withoutNaming: Event[] = [
+  { phase: "loading" },
+  { phase: "transcribing" },
+  { track: "mic", pct: 100 },
+  { track: "system", pct: 100 },
+  { phase: "merging" },
+  { phase: "linting" },
+  { phase: "summarizing" },
+];
+
+// Bug fixed: naming was due but did not run. "merging" is then the tail of
+// transcription, and Name speakers is off from there on, never running or done.
+assert.deepEqual(shown(withoutNaming, all), [
+  "now next next next",
+  "now next next next",
+  "now next next next",
+  "now next next next",
+  "now off next next",
+  "done off now next",
+  "done off done now",
 ]);
-assert.equal(stepLine(micAt62!), "Transcribe 62%");
 
-// a model download before the first transcription is part of Transcribe
-assert.deepEqual(processingSteps({ phase: "downloading", pct: 8 }, all)![0], {
-  name: "Transcribe",
-  state: "now",
-  pct: 8,
-});
+// a job first seen while it transcribes has hidden no step either
+assert.equal(shown(withoutNaming.slice(1), all)[3], "now off next next");
 
-// speaker naming runs beside transcription and sends its percent without a
-// phase; App folds it into "transcribing". It must not read as Transcribe's.
-assert.deepEqual(
-  processingSteps({ phase: "transcribing", track: "diarize", pct: 40 }, all)![0],
-  { name: "Transcribe", state: "now" },
-);
-
-// once the sidecar says "diarizing", that percent belongs to Name speakers
-const naming = processingSteps(
-  { phase: "diarizing", track: "diarize", pct: 40 },
-  all,
-);
-assert.deepEqual(naming, [
-  { name: "Transcribe", state: "done" },
-  { name: "Name speakers", state: "now", pct: 40 },
-  { name: "Polish", state: "next" },
-  { name: "Summarize", state: "next" },
+// naming switched off in Settings: off from the first event
+assert.deepEqual(shown(withoutNaming, { ...all, speakers: false }), [
+  "now off next next",
+  "now off next next",
+  "now off next next",
+  "now off next next",
+  "now off next next",
+  "done off now next",
+  "done off done now",
 ]);
-assert.equal(stepLine(naming!), "Name speakers 40%");
-assert.equal(processingSteps({ phase: "merging" }, all)![1].state, "now");
 
-// "Name speakers by voice" switched off: the step is marked off, never done
+// Events read from a real recording whose speaker naming ran and failed
+// (naming on, the helper missing): "diarizing" is sent, so the step ran.
+const withNaming: Event[] = [
+  { phase: "loading" },
+  { phase: "transcribing" },
+  { track: "mic", pct: 100 },
+  { track: "system", pct: 100 },
+  { phase: "diarizing" },
+  { track: "diarize", pct: 0 },
+  { phase: "merging" },
+  { phase: "linting" },
+  { phase: "summarizing" },
+];
+assert.deepEqual(shown(withNaming, all), [
+  "now next next next",
+  "now next next next",
+  "now next next next",
+  "now next next next",
+  "done now next next",
+  "done now next next",
+  "done now next next",
+  "done done now next",
+  "done done done now",
+]);
+
+// Bug fixed: settings changed while a job runs do not rewrite its steps (the
+// transcriber takes the naming setting when the job starts).
+// Naming is switched off after the job began: it is still due, runs, and
+// reads as done.
+const switchedOff = (i: number) => (i < 2 ? all : { ...all, speakers: false });
+assert.equal(shown(withNaming, switchedOff)[3], "now next next next");
+assert.equal(shown(withNaming, switchedOff)[7], "done done now next");
+// and switched on after a job began without it: it stays off and never runs
+const switchedOn = (i: number) => (i < 2 ? { ...all, speakers: false } : all);
+assert.equal(shown(withoutNaming, switchedOn)[3], "now off next next");
+assert.equal(shown(withoutNaming, switchedOn)[5], "done off now next");
+
+// Offline mode runs neither AI step; the job ends after "merging"
 assert.deepEqual(
-  processingSteps({ phase: "linting" }, { ...all, speakers: false }),
+  shown(withNaming.slice(0, 7), { speakers: true, polish: false, summarize: false }),
   [
-    { name: "Transcribe", state: "done" },
-    { name: "Name speakers", state: "off" },
-    { name: "Polish", state: "now" },
-    { name: "Summarize", state: "next" },
+    "now next off off",
+    "now next off off",
+    "now next off off",
+    "now next off off",
+    "done now off off",
+    "done now off off",
+    "done now off off",
   ],
 );
+
+// polish due but skipped (the main process sends no "linting"): off, and
+// Summarize still runs fourth
 assert.equal(
-  stepLine(processingSteps({ phase: "linting" }, all)!),
-  "Polish",
+  shown([...withNaming.slice(0, 7), { phase: "summarizing" }], all)[7],
+  "done done off now",
 );
 
-// Offline mode runs neither AI step
+// percents: a track's percent belongs to the step its phase names. The
+// faster-whisper engine reports one decimal as it goes.
+const run = stepRun(undefined, { phase: "loading" }, all);
+const micAt62 = processingSteps(
+  nextProgress({ phase: "transcribing" }, { track: "mic", pct: 62.4 }),
+  run,
+)!;
+assert.deepEqual(micAt62[0], { name: "Transcribe", state: "now", pct: 62 });
+assert.equal(stepLine(micAt62), "Transcribe 62%");
+// a new phase starts clean: Transcribe's 100% is not Name speakers' percent
+const namingRun = stepRun(run, { phase: "diarizing" }, all);
+const atNaming = processingSteps(
+  nextProgress({ phase: "transcribing", track: "system", pct: 100 }, { phase: "diarizing" }),
+  namingRun,
+)!;
+assert.deepEqual(atNaming[1], { name: "Name speakers", state: "now" });
+assert.equal(stepLine(atNaming), "Name speakers");
+assert.equal(
+  stepLine(
+    processingSteps(
+      nextProgress({ phase: "diarizing" }, { track: "diarize", pct: 40 }),
+      namingRun,
+    )!,
+  ),
+  "Name speakers 40%",
+);
+// a model download before the first transcription is part of Transcribe
 assert.deepEqual(
   processingSteps(
-    { phase: "transcribing", track: "system", pct: 100 },
-    { speakers: true, polish: false, summarize: false },
-  ),
-  [
-    { name: "Transcribe", state: "now", pct: 100 },
-    { name: "Name speakers", state: "next" },
-    { name: "Polish", state: "off" },
-    { name: "Summarize", state: "off" },
-  ],
-);
-// automatic polish off: Summarize still runs fourth
-assert.deepEqual(
-  processingSteps({ phase: "summarizing" }, { ...all, polish: false }),
-  [
-    { name: "Transcribe", state: "done" },
-    { name: "Name speakers", state: "done" },
-    { name: "Polish", state: "off" },
-    { name: "Summarize", state: "now" },
-  ],
+    { phase: "downloading", pct: 8 },
+    stepRun(undefined, { phase: "downloading", pct: 8 }, all),
+  )![0],
+  { name: "Transcribe", state: "now", pct: 8 },
 );
 
 // Bug fixed: a window reloaded mid-job receives a track's percent with no phase
 // before it. The job is running, so the steps show (the page must not offer
 // Transcribe again); which step is unknown, so the percent is not shown.
-assert.deepEqual(processingSteps({ track: "mic", pct: 40 }, all), [
-  { name: "Transcribe", state: "now" },
-  { name: "Name speakers", state: "next" },
-  { name: "Polish", state: "next" },
-  { name: "Summarize", state: "next" },
+const joined: Event[] = [{ track: "mic", pct: 40 }, { phase: "merging" }, { phase: "linting" }];
+assert.deepEqual(
+  processingSteps(joined[0], stepRun(undefined, joined[0], all)),
+  [
+    { name: "Transcribe", state: "now" },
+    { name: "Name speakers", state: "next" },
+    { name: "Polish", state: "next" },
+    { name: "Summarize", state: "next" },
+  ],
+);
+// its earlier steps were not seen, so they read as the settings had them
+assert.deepEqual(shown(joined, all), [
+  "now next next next",
+  "done now next next",
+  "done done now next",
+]);
+assert.deepEqual(shown(joined, { ...all, speakers: false }), [
+  "now off next next",
+  "now off next next",
+  "done off now next",
 ]);
 
+// an event that changes nothing returns the same record, so the window does
+// not redraw on every percent
+assert.equal(stepRun(run, { track: "mic", pct: 100 }, all), run);
+
 // nothing in flight: no steps, so the page shows the result or the error
-assert.equal(processingSteps(undefined, all), null);
-assert.equal(processingSteps({ phase: "done" }, all), null);
-assert.equal(processingSteps({ phase: "error" }, all), null);
+assert.equal(processingSteps(undefined, run), null);
+assert.equal(processingSteps({ phase: "done" }, run), null);
+assert.equal(processingSteps({ phase: "error" }, run), null);
+assert.equal(processingSteps({ phase: "merging" }, undefined), null);
 
 console.log("steps ok");

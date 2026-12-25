@@ -1550,6 +1550,7 @@ button.tl-name:hover .tl-name-text,
   white-space: nowrap;
 }
 
+.modal:focus,
 .sheet:focus {
   outline: none;
 }

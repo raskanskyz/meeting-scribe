@@ -51,6 +51,10 @@ interface Props {
   setRecordScreen: (v: boolean) => void;
   /** a recording is running: its microphone cannot change under it */
   recording: boolean;
+  /** each model download's progress or error, kept by App across this sheet
+   *  closing and opening again */
+  modelProgress: Record<string, DownloadProgress>;
+  onDownloadModel: (repo: string) => void;
 }
 
 export default function SettingsSheet({
@@ -65,11 +69,10 @@ export default function SettingsSheet({
   recordScreen,
   setRecordScreen,
   recording,
+  modelProgress,
+  onDownloadModel,
 }: Props) {
   const [downloaded, setDownloaded] = useState<string[]>([]);
-  const [progress, setProgress] = useState<Record<string, DownloadProgress>>(
-    {},
-  );
   const [newLang, setNewLang] = useState("");
   const [audioNote, setAudioNote] = useState("");
   // transient "Saved" tick so silent onBlur saves are visible
@@ -91,7 +94,6 @@ export default function SettingsSheet({
   useEffect(
     () =>
       api.onModelProgress((p) => {
-        setProgress((prev) => ({ ...prev, [p.repo]: p }));
         if (p.done && !p.error) refreshModels();
       }),
     [],
@@ -144,11 +146,6 @@ export default function SettingsSheet({
   const removeMapping = (lang: string) => {
     const { [lang]: _, ...rest } = settings.modelMap;
     save({ modelMap: rest });
-  };
-
-  const download = (repo: string) => {
-    setProgress((prev) => ({ ...prev, [repo]: { repo, pct: 0, done: false } }));
-    api.downloadModel(repo);
   };
 
   const title = GROUPS.find((g) => g.id === group)!.label;
@@ -583,20 +580,22 @@ export default function SettingsSheet({
                   <Toggle
                     on={settings.hideFromCapture}
                     onChange={(on) => save({ hideFromCapture: on })}
-                    label="Invisible to screen sharing"
+                    label="Hide from screen sharing"
                   />
                   <span>
-                    Invisible to screen sharing - the app never appears in
-                    shared screens or recordings
+                    Hide from screen sharing - asks macOS to keep this window
+                    out of shared screens and recordings
                   </span>
                 </label>
                 <p className="hint">
-                  Applies to every capture path (Zoom, Meet, QuickTime, this
-                  app's own screen recording). While recording, the menu-bar
-                  icon and Dock stay neutral too (no red REC) - use the app
-                  window or the tray menu to check recording state. Note it
-                  also hides the app from your own screenshots - turn it off
-                  temporarily if you need one.
+                  A request to macOS, not a guarantee: Apple lets apps that
+                  capture through ScreenCaptureKit show a hidden window
+                  anyway, so try a test share in the tool you use before you
+                  rely on it. While recording, the menu-bar icon and Dock stay
+                  neutral too (no red REC) - use the app window or the tray
+                  menu to check recording state. Where it holds, it also hides
+                  the app from your own screenshots - turn it off temporarily
+                  if you need one.
                 </p>
               </div>
             </>
@@ -656,7 +655,7 @@ export default function SettingsSheet({
               {CURATED_MODELS.map((m) => {
                 const isDownloaded = downloaded.includes(m.repo);
                 const isActive = settings.activeModel === m.repo;
-                const p = progress[m.repo];
+                const p = modelProgress[m.repo];
                 const downloading = p && !p.done;
                 return (
                   <div className="model" key={m.repo}>
@@ -674,7 +673,7 @@ export default function SettingsSheet({
                         </div>
                       </div>
                       {!isDownloaded && !downloading && (
-                        <button onClick={() => download(m.repo)}>
+                        <button onClick={() => onDownloadModel(m.repo)}>
                           Download
                         </button>
                       )}

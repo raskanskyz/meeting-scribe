@@ -482,7 +482,7 @@ export function registerIpc(win: BrowserWindow): void {
           recordingId: id,
           phase: "error",
           message:
-            "model download failed - see Settings → Transcription models (a Hugging Face token may be required)",
+            "model download failed - see the Models tab (a Hugging Face token may be required)",
         });
         return dl || 1;
       }
