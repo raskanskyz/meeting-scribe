@@ -211,7 +211,7 @@ test("with no store connected the registry hands out nothing and touches no keys
   assert.equal(await t.registry.forRole("library"), null);
   assert.equal(await t.registry.forRole("away"), null);
   assert.deepEqual(await t.registry.state(), {
-    stores: [], libraryStore: "", awayStore: "", keyStorage: { mode: "none", locked: false },
+    stores: [], libraryStore: "", awayStore: "", keyStorage: { mode: "none", locked: false, checking: false },
   });
 });
 
@@ -414,4 +414,40 @@ test("a Keychain dialog left open on one bucket's keys does not hold up a folder
   const library = await pending;
   assert.ok(library, "the bucket store is handed out once the answer is given");
   await library.put("after-unlock", "x");
+});
+
+test("the store list and unrelated changes come back while one bucket's keys wait for a Keychain answer", async () => {
+  const t = setup();
+  const id = await t.registry.save(s3Config(), keys());
+  const notes = await t.registry.save({ name: "Notes", kind: "folder", path: fs.mkdtempSync(path.join(os.tmpdir(), "ms-registry-folder-")) });
+
+  let answer;
+  let entered;
+  const inDecrypt = new Promise((r) => (entered = r));
+  const hold = new Promise((r) => (answer = r));
+  const registry = createRegistry({
+    loadSettings: t.settings,
+    saveSettings: async (patch) => t.setSettings(patch),
+    vault: createVault(path.join(t.dir, "store-keys", "keys.json"), {
+      ...plainStorage,
+      decryptStringAsync: async (b) => (entered(), await hold, plainStorage.decryptStringAsync(b)),
+    }),
+  });
+  const soon = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r("stuck"), 1000))]);
+
+  const first = await soon(registry.state());
+  assert.notEqual(first, "stuck", "the store list came back");
+  await inDecrypt;
+  assert.deepEqual(first.stores.map((s) => [s.id, s.hasKeys]), [[id, true], [notes, true]]);
+  assert.equal(first.keyStorage.checking, true);
+
+  const second = await soon(registry.save({ name: "Another", kind: "folder", path: fs.mkdtempSync(path.join(os.tmpdir(), "ms-registry-folder-")) }));
+  assert.notEqual(second, "stuck", "an unrelated save finished");
+  assert.notEqual(await soon(registry.assign("away", notes)), "stuck");
+  assert.notEqual(await soon(registry.state()), "stuck");
+
+  answer();
+  let settled;
+  for (let i = 0; i < 100 && (settled = await registry.state()).keyStorage.checking; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(settled.keyStorage, { mode: "encrypted", locked: false, checking: false });
 });

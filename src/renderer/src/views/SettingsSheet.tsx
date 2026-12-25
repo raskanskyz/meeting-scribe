@@ -111,6 +111,15 @@ export default function SettingsSheet({
     if (group === "library") api.storeState().then(setStores);
   }, [group]);
 
+  // keys still unlocking (macOS may be asking for the login keychain password):
+  // ask again until they are, so a lock found late is shown
+  const unlocking = stores?.keyStorage.checking === true;
+  useEffect(() => {
+    if (!unlocking || group !== "library") return;
+    const t = setTimeout(() => api.storeState().then(setStores), 1500);
+    return () => clearTimeout(t);
+  }, [unlocking, group, stores]);
+
   useEffect(() => {
     api.audioStatus().then(setAudio);
   }, [settings.systemCapture]);

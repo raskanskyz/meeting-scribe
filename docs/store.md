@@ -84,8 +84,11 @@ store never changes another store's record. They are encrypted with Electron's
 is not code-signed by Apple, so after reinstalling it macOS asks for the login
 keychain password before it hands the Keychain key to the new build (the check
 on a scratch app of this kind showed that dialog, with Allow, Always Allow and
-Deny). While the dialog is open the rest of the app keeps working, and only the
-store that needs those keys waits for the answer. Then:
+Deny). While the dialog is open the rest of the app keeps working. Settings
+lists the stores and saves other changes without waiting; keys still unlocking
+count as saved, and Settings checks again every moment or two until they have
+unlocked, so a lock found late appears then. Only a call that must use those keys
+(Test connection, or reading and writing that store) waits for the answer. Then:
 
 - if encryption works but a saved record cannot be decrypted (for example after
   Deny), Settings says the saved keys could not be unlocked and you enter them
@@ -94,7 +97,11 @@ store that needs those keys waits for the answer. Then:
 - if encryption is not available or fails when saving, that store's keys are
   written to the same file as a user-only record, and Settings says so;
 - a keys file that cannot be parsed at all is moved aside as
-  `keys.json.unreadable-<time>` before new keys are written.
+  `keys.json.unreadable-<time>` before new keys are written;
+- a keys file that cannot be read right now (a permission or disk error) is
+  treated as an error, not as an empty file: nothing is written over it, and the
+  next attempt reads it again. A write reaches disk before the app counts it as
+  saved, so a failed write leaves the saved keys as they were.
 
 A store folder or a Keychain you never use is never touched: the file is only
 read once a store is connected.

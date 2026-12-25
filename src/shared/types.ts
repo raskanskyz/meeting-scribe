@@ -35,6 +35,9 @@ export interface StoreKeyStorage {
   /** a saved file exists but safeStorage could not decrypt it, for example
    *  after reinstalling an unsigned build: the keys must be entered again */
   locked: boolean;
+  /** some saved keys have not finished unlocking yet, for example while macOS
+   *  asks for the login keychain password; `locked` may change once they do */
+  checking: boolean;
 }
 
 export interface StoreState {

@@ -17,7 +17,7 @@ const KEYS = { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "very-secret/value+1
 const OTHER = { accessKeyId: "AKIDOTHER", secretAccessKey: "another-secret" };
 const THIRD = { accessKeyId: "AKIDTHIRD", secretAccessKey: "third-secret" };
 
-function fakeSafeStorage({ available = true, encryptThrows = false, decryptThrows = false, hold = null } = {}) {
+function fakeSafeStorage({ available = true, encryptThrows = false, decryptThrows = false, hold = null, entered = null } = {}) {
   const calls = { is: 0, enc: 0, dec: 0 };
   return {
     calls,
@@ -29,6 +29,7 @@ function fakeSafeStorage({ available = true, encryptThrows = false, decryptThrow
     },
     decryptStringAsync: async (b) => {
       calls.dec++;
+      entered?.();
       if (hold) await hold;
       if (decryptThrows) throw new Error("cannot decrypt");
       return { result: Buffer.from(b.subarray(3)).reverse().toString("utf8"), shouldReEncrypt: false };
@@ -47,13 +48,13 @@ test("keys round trip through a restart and the file never holds the secret in c
   assert.ok(!Buffer.from(recordsOf(file)["s-1"].data, "base64").toString("latin1").includes(KEYS.secretAccessKey));
   const again = createVault(file, ss);
   assert.deepEqual(await again.get("s-1"), KEYS);
-  assert.deepEqual(await again.status(), { mode: "encrypted", locked: false });
+  assert.deepEqual(await again.status(), { mode: "encrypted", locked: false, checking: false });
 });
 
 test("with no file the vault never calls safeStorage, for status, get, has or remove", async () => {
   const ss = fakeSafeStorage();
   const v = createVault(tmpFile(), ss);
-  assert.deepEqual(await v.status(), { mode: "none", locked: false });
+  assert.deepEqual(await v.status(), { mode: "none", locked: false, checking: false });
   assert.equal(await v.get("s-1"), null);
   assert.equal(await v.has("s-1"), false);
   await v.remove("s-1");
@@ -66,7 +67,7 @@ test("when encryption is unavailable the keys go to a file only this user can re
   const v = createVault(file, ss);
   await v.set("s-1", KEYS);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  assert.deepEqual(await v.status(), { mode: "user-only", locked: false });
+  assert.deepEqual(await v.status(), { mode: "user-only", locked: false, checking: false });
   assert.deepEqual(await createVault(file, ss).get("s-1"), KEYS);
 });
 
@@ -74,7 +75,7 @@ test("when safeStorage throws while encrypting the keys still save, as a user-on
   const file = tmpFile();
   const v = createVault(file, fakeSafeStorage({ encryptThrows: true }));
   await v.set("s-1", KEYS);
-  assert.deepEqual(await v.status(), { mode: "user-only", locked: false });
+  assert.deepEqual(await v.status(), { mode: "user-only", locked: false, checking: false });
   assert.deepEqual(await createVault(file, fakeSafeStorage({ encryptThrows: true })).get("s-1"), KEYS);
 });
 
@@ -87,8 +88,10 @@ test("records that can no longer be decrypted are locked, and saving, replacing 
   const original = recordsOf(file);
 
   const locked = createVault(file, fakeSafeStorage({ decryptThrows: true }));
-  assert.deepEqual(await locked.status(), { mode: "encrypted", locked: true });
   assert.equal(await locked.get("s-1"), null);
+  assert.deepEqual(await locked.status(), { mode: "encrypted", locked: true, checking: true }, "s-2 and s-3 have not finished");
+  await Promise.all([locked.get("s-2"), locked.get("s-3")]);
+  assert.deepEqual(await locked.status(), { mode: "encrypted", locked: true, checking: false });
   assert.equal(await locked.has("s-2"), true);
 
   // entering one store's keys again, then locking again, keeps every other record byte for byte
@@ -117,7 +120,7 @@ test("a keys file that is not ours to read is moved aside, not overwritten", asy
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, "{ not json");
   const v = createVault(file, fakeSafeStorage());
-  assert.deepEqual(await v.status(), { mode: "encrypted", locked: true });
+  assert.deepEqual(await v.status(), { mode: "encrypted", locked: true, checking: false });
   await v.set("s-1", KEYS);
   const aside = fs.readdirSync(path.dirname(file)).filter((n) => n.startsWith("keys.json.unreadable-"));
   assert.equal(aside.length, 1);
@@ -134,20 +137,88 @@ test("the keys sit in a folder only this user can enter, and a leftover temp fil
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 });
 
-test("a pending Keychain unlock leaves the app running, and the answer arrives when it is given", async () => {
+test("while one record waits for a Keychain answer, status, other saves and a disconnect all complete, and the answer is used when given", async () => {
+  const file = tmpFile();
+  const first = createVault(file, fakeSafeStorage());
+  await first.set("s-1", KEYS);
+  await first.set("s-3", THIRD);
+  let answer;
+  let entered;
+  const inDecrypt = new Promise((r) => (entered = r));
+  const hold = new Promise((r) => (answer = r));
+  const v = createVault(file, fakeSafeStorage({ hold, entered }));
+  const pending = v.get("s-1");
+  await inDecrypt;
+
+  assert.deepEqual(await v.status(), { mode: "encrypted", locked: false, checking: true });
+  assert.equal(await v.peek("s-1"), "pending");
+  assert.equal(await v.has("s-1"), true);
+  await v.set("s-2", OTHER);
+  assert.deepEqual(Object.keys(recordsOf(file)).sort(), ["s-1", "s-2", "s-3"]);
+  // a disconnect during the wait must not break status for the others
+  await v.remove("s-3");
+  assert.deepEqual(await v.status(), { mode: "encrypted", locked: false, checking: true });
+  assert.equal(await v.peek("s-3"), "missing");
+
+  answer();
+  assert.deepEqual(await pending, KEYS);
+  assert.deepEqual(await v.status(), { mode: "encrypted", locked: false, checking: false });
+  assert.equal(await v.peek("s-1"), "readable");
+});
+
+test("a disconnect while the same record is still being read leaves no stale answer behind", async () => {
   const file = tmpFile();
   await createVault(file, fakeSafeStorage()).set("s-1", KEYS);
   let answer;
-  const hold = new Promise((r) => (answer = r));
-  const v = createVault(file, fakeSafeStorage({ hold }));
+  let entered;
+  const inDecrypt = new Promise((r) => (entered = r));
+  const v = createVault(file, fakeSafeStorage({ hold: new Promise((r) => (answer = r)), entered }));
   const pending = v.get("s-1");
-  // the event loop keeps turning while the dialog is open
-  let ticks = 0;
-  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(() => (ticks++, r())));
-  assert.equal(ticks, 3);
-  assert.equal(await Promise.race([pending, "still waiting"]), "still waiting");
+  await inDecrypt;
+  await v.remove("s-1");
   answer();
-  assert.deepEqual(await pending, KEYS);
+  await pending;
+  assert.equal(await v.peek("s-1"), "missing");
+  assert.deepEqual(await v.status(), { mode: "none", locked: false, checking: false });
+});
+
+test("a write that fails changes nothing the vault believes is saved, and the next write starts from what is on disk", async () => {
+  const file = tmpFile();
+  const ss = fakeSafeStorage();
+  const v = createVault(file, ss);
+  await v.set("s-1", KEYS);
+  await v.set("s-4", OTHER);
+  const before = fs.readFileSync(file, "utf8");
+  fs.mkdirSync(`${file}.tmp`); // the temp file cannot be created: the write fails
+  await assert.rejects(v.set("s-2", OTHER));
+  assert.equal(await v.has("s-2"), false);
+  assert.equal(await v.get("s-2"), null);
+  await assert.rejects(v.remove("s-1"));
+  assert.equal(await v.has("s-1"), true);
+  assert.deepEqual(await v.get("s-1"), KEYS);
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+  fs.rmdirSync(`${file}.tmp`);
+  await v.set("s-3", THIRD);
+  assert.deepEqual(Object.keys(recordsOf(file)).sort(), ["s-1", "s-3", "s-4"], "the failed s-2 did not come back");
+});
+
+test("a keys file that cannot be read for now is an error, never an empty vault that a save would overwrite", async (t) => {
+  const file = tmpFile();
+  const ss = fakeSafeStorage();
+  await createVault(file, ss).set("s-1", KEYS);
+  const before = fs.readFileSync(file, "utf8");
+  fs.chmodSync(file, 0o000);
+  t.after(() => fs.chmodSync(file, 0o600));
+  const v = createVault(file, ss);
+  await assert.rejects(v.has("s-1"));
+  await assert.rejects(v.set("s-2", OTHER));
+  assert.equal(await v.get("s-1"), null);
+  assert.deepEqual(await v.status(), { mode: "encrypted", locked: true, checking: false });
+  fs.chmodSync(file, 0o600);
+  assert.equal(fs.readFileSync(file, "utf8"), before, "nothing was written over the unreadable file");
+  assert.deepEqual(await v.get("s-1"), KEYS, "a later attempt reads it");
+  await v.set("s-2", OTHER);
+  assert.deepEqual(Object.keys(recordsOf(file)).sort(), ["s-1", "s-2"]);
 });
 
 test("removing a store's keys keeps the others, and removing the last one deletes the file", async () => {
@@ -161,5 +232,5 @@ test("removing a store's keys keeps the others, and removing the last one delete
   assert.equal(await createVault(file, ss).get("s-1"), null);
   await v.remove("s-2");
   assert.equal(fs.existsSync(file), false);
-  assert.deepEqual(await v.status(), { mode: "none", locked: false });
+  assert.deepEqual(await v.status(), { mode: "none", locked: false, checking: false });
 });

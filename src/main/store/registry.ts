@@ -201,8 +201,13 @@ export function createRegistry(env: {
 
     async state() {
       const s = env.loadSettings();
+      // never waits for a Keychain answer: keys still being unlocked count as
+      // present, and keyStorage.checking says so
       const stores = await Promise.all(
-        s.stores.map(async (c) => ({ ...c, hasKeys: c.kind === "folder" || (await env.vault.get(c.id)) !== null })),
+        s.stores.map(async (c) => ({
+          ...c,
+          hasKeys: c.kind === "folder" || ["pending", "readable"].includes(await env.vault.peek(c.id)),
+        })),
       );
       return { stores, libraryStore: s.libraryStore, awayStore: s.awayStore, keyStorage: await env.vault.status() };
     },
