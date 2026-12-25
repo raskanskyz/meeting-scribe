@@ -26,7 +26,12 @@ import {
 import { langName } from "../fmt";
 import { currentPlaces } from "../places";
 import { rosterLabels } from "../speakerLabel";
-import { processingSteps, stepLine, type StepRun } from "../steps";
+import {
+  processingSteps,
+  stepLine,
+  type StepPlan,
+  type StepRun,
+} from "../steps";
 import { textDir } from "../textDir";
 import { eventPeople, provider, startsIn } from "../upcoming";
 import Toggle from "./Toggle";
@@ -55,6 +60,8 @@ interface Props {
   progress: Record<string, TranscribeProgress>;
   /** what is known of each running job's optional steps, by recording id */
   runs: Record<string, StepRun>;
+  /** the optional steps the settings would run now */
+  plan: StepPlan;
   aiJobs: Record<string, AiJobType | undefined>;
   onTranscribe: (id: string, lang: string) => void;
   onRename: (id: string, title: string) => void;
@@ -110,6 +117,7 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     snippets,
     progress,
     runs,
+    plan,
     aiJobs,
     onTranscribe,
     onRename,
@@ -585,7 +593,7 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
 
           {shown.map((r) => {
             const p = progress[r.id];
-            const steps = processingSteps(p, runs[r.id]);
+            const steps = processingSteps(p, runs[r.id], plan);
             const now = steps?.find((s) => s.state === "now");
             const start = startedAt(r);
             const group = groupLabel(start);

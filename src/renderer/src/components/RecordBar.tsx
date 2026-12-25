@@ -13,6 +13,7 @@ interface Props {
 
 const STATE = {
   idle: "",
+  starting: "Starting",
   recording: "Recording",
   paused: "Paused",
   saving: "Saving",

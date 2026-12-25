@@ -49,6 +49,7 @@ interface Props {
 
 const EYEBROW = {
   idle: "New recording",
+  starting: "Starting",
   recording: "Recording",
   paused: "Paused",
   saving: "Saving",
@@ -99,6 +100,8 @@ export default function RecordView({
 
   const hasBlackhole = devices.some((d) => /blackhole/i.test(d.label));
   const recording = status === "recording" || status === "paused";
+  // from the click that starts a recording to its end, what it records is fixed
+  const locked = status !== "idle";
   const loopback = audio?.mode === "loopback";
   // every screen warning means the video stopped or never started
   const screenLive = !!liveScreenId && !screenWarning;
@@ -221,7 +224,7 @@ export default function RecordView({
       value={value}
       aria-label={label}
       onChange={(e) => onSelect(e.target.value)}
-      disabled={recording}
+      disabled={locked}
     >
       {devices.map((d) => (
         <option key={d.deviceId} value={d.deviceId}>
@@ -276,6 +279,9 @@ export default function RecordView({
                 Discard
               </button>
             )}
+            {status === "starting" && (
+              <span className="hint">Starting…</span>
+            )}
             {status === "saving" && <span className="hint">Saving…</span>}
           </div>
         </div>
@@ -284,7 +290,9 @@ export default function RecordView({
             ? "Recording - ⌘R stops and saves"
             : status === "paused"
               ? "Paused - resume, or stop and save"
-              : "⌘R starts and stops"}
+              : status === "starting"
+                ? "Opening the microphone and call audio"
+                : "⌘R starts and stops"}
         </p>
 
         {error && <div className="warn-banner">{error}</div>}
@@ -408,7 +416,7 @@ export default function RecordView({
                 on={captureSystem}
                 onChange={setCaptureSystem}
                 label="Capture call audio"
-                disabled={recording || (!loopback && !devices.length)}
+                disabled={locked || (!loopback && !devices.length)}
                 title={
                   loopback
                     ? "Tapped straight from the system audio - no driver, volume keys keep working"
@@ -432,20 +440,18 @@ export default function RecordView({
           </div>
 
           <div
-            className={
-              (recording ? screenLive : recordScreen) ? "trk" : "trk off"
-            }
+            className={(locked ? screenLive : recordScreen) ? "trk" : "trk off"}
           >
             <span className="trk-k">Screen</span>
             <span className="trk-v">
               <Toggle
-                on={recording ? screenLive : recordScreen}
+                on={locked ? screenLive : recordScreen}
                 onChange={setRecordScreen}
                 label="Record the screen"
-                disabled={recording}
+                disabled={locked}
               />
               <span className="trk-t">
-                {recording
+                {locked
                   ? screenLive
                     ? `Recording ${liveScreenName ?? "the source you picked"}`
                     : liveScreenId
@@ -465,7 +471,7 @@ export default function RecordView({
                 title="Language of this meeting - sets the transcription model"
                 aria-label="Meeting language"
                 value={settings.language}
-                disabled={recording}
+                disabled={locked}
                 onChange={async (e) =>
                   onChange(await api.setSettings({ language: e.target.value }))
                 }
@@ -508,7 +514,7 @@ export default function RecordView({
         <p className="hint">
           The mic and the call are saved as separate tracks.
           {settings.hideFromCapture &&
-            " Meeting Scribe asks macOS to keep this window out of shared screens and recordings; some capture tools still show it."}
+            " Meeting Scribe asks macOS to keep this window out of shared screens and recordings; some capture tools still show it, so try a test share before you rely on it."}
         </p>
       </div>
 

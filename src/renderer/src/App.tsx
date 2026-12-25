@@ -60,8 +60,6 @@ export default function App() {
   const [recordScreen, setRecordScreen] = useState(true);
   const [screenSources, setScreenSources] = useState<ScreenSource[]>([]);
   const [screenSourceId, setScreenSourceId] = useState("");
-  // what the in-flight recording was started with; null = no screen video
-  const [liveScreenId, setLiveScreenId] = useState<string | null>(null);
   const [screenPermission, setScreenPermission] = useState("granted");
   const [title, setTitle] = useState("");
   // attendee names from a calendar meeting this recording was started from
@@ -362,7 +360,6 @@ export default function App() {
           : recordScreen && screenSourceId
             ? screenSourceId
             : null;
-      setLiveScreenId(screenSrc);
       try {
         await recorder.start(
           micId,
@@ -604,6 +601,8 @@ export default function App() {
   }
 
   const live = recorder.status !== "idle";
+  // from a start's click to the recording's end, the switch shows what it records
+  const callAudio = recorder.accepted?.callAudio ?? captureSystem;
   const onRecordingPage = page === "recording" || !openRec;
 
   return (
@@ -631,6 +630,7 @@ export default function App() {
         snippets={snippets}
         progress={txProgress}
         runs={txRuns}
+        plan={plan}
         aiJobs={aiJobs}
         onTranscribe={transcribe}
         onRename={rename}
@@ -654,7 +654,7 @@ export default function App() {
         micId={micId}
         setMicId={setMicId}
         audio={audio}
-        captureSystem={captureSystem}
+        captureSystem={callAudio}
         setCaptureSystem={setCaptureSystem}
         recordScreen={recordScreen}
         setRecordScreen={setRecordScreen}
@@ -670,12 +670,12 @@ export default function App() {
             devices={devices}
             micId={micId}
             systemId={systemId}
-            captureSystem={captureSystem}
+            captureSystem={callAudio}
             recordScreen={recordScreen}
             setRecordScreen={setRecordScreen}
             screenSources={screenSources}
             setScreenSourceId={setScreenSourceId}
-            liveScreenId={liveScreenId}
+            liveScreenId={recorder.accepted?.screenSourceId ?? null}
             screenPermission={screenPermission}
             setMicId={setMicId}
             setSystemId={setSystemId}
@@ -701,6 +701,7 @@ export default function App() {
             notice={aiNotices[openRec.id]}
             progress={txProgress[openRec.id]}
             run={txRuns[openRec.id]}
+            plan={plan}
             onGenerate={() => runAiJob(openRec.id, "summary")}
             onLint={() => runAiJob(openRec.id, "lint")}
             onRename={(next) => rename(openRec.id, next)}

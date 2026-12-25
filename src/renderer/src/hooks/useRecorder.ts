@@ -3,7 +3,13 @@ import { api } from "../api";
 import { CallSilenceWatch } from "../../../shared/callSilence";
 import type { SystemCaptureMode, TrackName } from "../../../shared/types";
 
-export type RecStatus = "idle" | "recording" | "paused" | "saving";
+export type RecStatus = "idle" | "starting" | "recording" | "paused" | "saving";
+
+/** What a recording captures, as its start accepted it. */
+export interface RecChoice {
+  callAudio: boolean;
+  screenSourceId: string | null;
+}
 
 interface Track {
   stream: MediaStream;
@@ -124,6 +130,15 @@ export function useRecorder() {
   const [systemError, setSystemError] = useState("");
   const [screenWarning, setScreenWarning] = useState("");
   const [callSilent, setCallSilent] = useState(false);
+  // Taken at the click that starts a recording, before anything is awaited:
+  // the controls lock to it and show it, not a switch moved while the devices
+  // open. The ref turns away a second start in the same moment.
+  const [accepted, setAccepted] = useState<RecChoice | null>(null);
+  const acceptedRef = useRef<RecChoice | null>(null);
+  const settle = useCallback((choice: RecChoice | null) => {
+    acceptedRef.current = choice;
+    setAccepted(choice);
+  }, []);
   const [analysers, setAnalysers] = useState<
     Partial<Record<TrackName, AnalyserNode>>
   >({});
@@ -187,7 +202,15 @@ export function useRecorder() {
       systemId: string | null,
       screenSourceId: string | null = null,
     ) => {
-      const { id: sessionId, mode } = await api.recBegin();
+      if (acceptedRef.current) return;
+      settle({ callAudio: captureSystem, screenSourceId });
+      setStatus("starting");
+      const failed = (e: unknown): never => {
+        settle(null);
+        setStatus("idle");
+        throw e;
+      };
+      const { id: sessionId, mode } = await api.recBegin().catch(failed);
       sessionRef.current = sessionId;
       setCaptureMode(mode);
       setSystemError("");
@@ -233,7 +256,7 @@ export function useRecorder() {
         sessionRef.current = null;
         setCaptureMode(null);
         await api.recAbort(sessionId);
-        throw e;
+        failed(e);
       }
 
       // screen capture rides along; its failure must never block the meeting audio
@@ -305,7 +328,7 @@ export function useRecorder() {
       setElapsed(0);
       setStatus("recording");
     },
-    [],
+    [settle],
   );
 
   const pause = useCallback(() => {
@@ -364,10 +387,11 @@ export function useRecorder() {
       setAnalysers({});
       setElapsed(0);
       setCaptureMode(null);
+      settle(null);
       setStatus("idle");
       return id;
     },
-    [status],
+    [status, settle],
   );
 
   // stop without saving: tear down capture and delete the session folder
@@ -393,11 +417,13 @@ export function useRecorder() {
     setAnalysers({});
     setElapsed(0);
     setCaptureMode(null);
+    settle(null);
     setStatus("idle");
-  }, []);
+  }, [settle]);
 
   return {
     status,
+    accepted,
     elapsed,
     captureMode,
     systemError,

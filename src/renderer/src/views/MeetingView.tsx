@@ -6,7 +6,7 @@ import { SPEAKER_COLORS } from "../speakerColors";
 import { meetingWhen } from "../days";
 import { currentPlaces } from "../places";
 import { speakerLabel, TRACK_NAME } from "../speakerLabel";
-import { processingSteps, type StepRun } from "../steps";
+import { processingSteps, type StepPlan, type StepRun } from "../steps";
 import { textDir } from "../textDir";
 import MeetingPlayer, {
   type PlayerHandle,
@@ -34,6 +34,8 @@ interface Props {
   progress?: TranscribeProgress;
   /** what is known of the running job's optional steps (owned by App) */
   run?: StepRun;
+  /** the optional steps the settings would run now */
+  plan: StepPlan;
   onGenerate: () => void;
   onLint: () => void;
   onRename: (title: string) => void;
@@ -59,6 +61,7 @@ export default function MeetingView({
   notice,
   progress,
   run,
+  plan,
   onGenerate,
   onLint,
   onRename,
@@ -79,7 +82,7 @@ export default function MeetingView({
   const playerRef = useRef<PlayerHandle | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
 
-  const steps = processingSteps(progress, run);
+  const steps = processingSteps(progress, run, plan);
 
   useEffect(() => {
     let live = true;
