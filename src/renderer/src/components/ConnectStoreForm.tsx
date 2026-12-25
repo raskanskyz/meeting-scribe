@@ -39,8 +39,10 @@ export default function ConnectStoreForm({ existing, offline, role = "library", 
   const [folder, setFolder] = useState(existing?.path ?? "");
   const [accessKeyId, setAccessKeyId] = useState("");
   const [secretAccessKey, setSecretAccessKey] = useState("");
-  // an edited store keeps its saved keys unless the person types new ones
-  const [replaceKeys, setReplaceKeys] = useState(!existing?.hasKeys);
+  // only a store that was already a bucket has keys to keep; a folder store has
+  // none, so turning it into a bucket always asks for them
+  const canKeepKeys = existing?.kind === "s3" && existing.hasKeys;
+  const [replaceKeys, setReplaceKeys] = useState(!canKeepKeys);
   const [testing, setTesting] = useState(false);
   // a result belongs to the exact inputs it tested; any edit makes it obsolete
   const [tested, setTested] = useState<{ inputs: string; result: StoreTestResult } | null>(null);

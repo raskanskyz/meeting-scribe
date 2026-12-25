@@ -49,24 +49,39 @@ const HINTS: Record<string, string> = {
 };
 
 /** Signed requests and meeting text cross the network in the clear over http,
- *  so only a server on this same Mac may use it. */
-export function assertSecureEndpoint(endpoint: string): void {
-  const base = /^https?:\/\//i.test(endpoint) ? endpoint : `https://${endpoint}`;
-  let url: URL;
+ *  so only a server on this same Mac may use it. Checked on the URL a request
+ *  is actually sent to, not only on the endpoint a person typed. */
+function assertSecureUrl(url: URL): void {
+  const onThisMac = url.hostname === "localhost" || url.hostname === "[::1]" || /^127(\.\d{1,3}){3}$/.test(url.hostname);
+  if (url.protocol !== "https:" && !onThisMac)
+    throw new StoreError("failed", "This endpoint must start with https://. Plain http:// is accepted only for a server on this Mac (localhost or 127.0.0.1) with the bucket in the address path.");
+}
+
+const endpointUrl = (endpoint: string): URL => {
   try {
-    url = new URL(base);
+    return new URL(/^https?:\/\//i.test(endpoint) ? endpoint : `https://${endpoint}`);
   } catch {
     throw new StoreError("failed", `"${endpoint}" is not a valid endpoint address.`);
   }
-  const onThisMac = url.hostname === "localhost" || url.hostname === "[::1]" || /^127(\.\d{1,3}){3}$/.test(url.hostname);
-  if (url.protocol !== "https:" && !onThisMac)
-    throw new StoreError("failed", "This endpoint must start with https://. Plain http:// is accepted only for a server on this Mac (localhost or 127.0.0.1).");
+};
+
+/** A bucket name becomes part of the request address (the host, with
+ *  virtual-hosted addressing), so it must not be able to change where the
+ *  request goes. */
+export function assertS3Target(endpoint: string, bucket: string, pathStyle?: boolean): void {
+  const url = endpointUrl(endpoint);
+  assertSecureUrl(url);
+  // with the bucket in the host name the request no longer goes to the
+  // loopback address that made http acceptable
+  if (url.protocol === "http:" && !pathStyle)
+    throw new StoreError("failed", "Plain http:// needs path-style addressing, with the bucket in the address path.");
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(bucket))
+    throw new StoreError("failed", "A bucket name can only hold letters, numbers, dots, hyphens and underscores.");
 }
 
 export function s3Store(cfg: S3Config): Store {
-  assertSecureEndpoint(cfg.endpoint);
-  const base = /^https?:\/\//i.test(cfg.endpoint) ? cfg.endpoint : `https://${cfg.endpoint}`;
-  const endpoint = new URL(base);
+  assertS3Target(cfg.endpoint, cfg.bucket, cfg.pathStyle);
+  const endpoint = endpointUrl(cfg.endpoint);
   const root = (cfg.prefix ?? "").split("/").filter(Boolean);
   for (const seg of root)
     if (seg === "." || seg === "..") throw new StoreError("invalid-key", "The store folder inside the bucket cannot contain . or ..");
@@ -78,7 +93,14 @@ export function s3Store(cfg: S3Config): Store {
     const path = [...(cfg.pathStyle ? [cfg.bucket] : []), ...(key === undefined ? [] : `${rootPrefix}${key}`.split("/"))]
       .map(uriEncode)
       .join("/");
-    return new URL(`${endpoint.protocol}//${host}/${path}${query}`);
+    let url: URL;
+    try {
+      url = new URL(`${endpoint.protocol}//${host}/${path}${query}`);
+    } catch {
+      throw new StoreError("failed", `The bucket "${cfg.bucket}" does not make a valid request address with this endpoint.`);
+    }
+    assertSecureUrl(url);
+    return url;
   }
 
   async function send(

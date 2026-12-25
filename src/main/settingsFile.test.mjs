@@ -55,9 +55,12 @@ test("a reader running while saves happen always finds a whole settings file", a
       await new Promise((r) => setImmediate(r));
     }
   })();
-  for (let i = 0; i < 40; i++) await updateSettingsFile(file, load, { memberId: `m-${i}` });
-  stop = true;
-  await reader;
+  try {
+    for (let i = 0; i < 40; i++) await updateSettingsFile(file, load, { memberId: `m-${i}` });
+  } finally {
+    stop = true;
+    await reader;
+  }
   assert.equal(torn, 0);
   assert.equal(load().memberId, "m-39");
 });

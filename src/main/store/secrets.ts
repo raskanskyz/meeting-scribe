@@ -2,139 +2,166 @@ import fs from "node:fs";
 import path from "node:path";
 import type { StoreKeyStorage, StoreKeys } from "../../shared/types.ts";
 
-/** the part of Electron's safeStorage this file uses */
+/** the nonblocking part of Electron's safeStorage this file uses; the
+ *  synchronous calls would stop the whole app while macOS shows its Keychain
+ *  password dialog */
 export interface SafeStorageLike {
-  isEncryptionAvailable(): boolean;
-  encryptString(plain: string): Buffer;
-  decryptString(encrypted: Buffer): string;
+  isAsyncEncryptionAvailable(): Promise<boolean>;
+  encryptStringAsync(plain: string): Promise<Buffer>;
+  decryptStringAsync(encrypted: Buffer): Promise<{ result: string; shouldReEncrypt: boolean }>;
+}
+
+interface KeyRecord {
+  encryption: "safeStorage" | "user-only";
+  /** base64 of the encrypted (or, user-only, plain) JSON of one store's keys */
+  data: string;
 }
 
 interface SecretsFile {
   version: 1;
-  encryption: "safeStorage" | "user-only";
-  /** base64 of the encrypted (or, user-only, plain) JSON map of store id to keys */
-  data: string;
-  /** a file this one replaced while that one could not be read (its keys cannot
-   *  be recovered here but may unlock later, for example after Keychain access
-   *  is granted again), carried along instead of being deleted */
-  previous?: unknown;
+  /** one independent record per store id, so changing or deleting one never
+   *  decrypts, re-encrypts or loses another */
+  records: Record<string, KeyRecord>;
 }
 
 export interface Vault {
-  get(storeId: string): StoreKeys | null;
-  set(storeId: string, keys: StoreKeys): void;
-  remove(storeId: string): void;
-  has(storeId: string): boolean;
-  status(): StoreKeyStorage;
+  /** null when the store has no keys saved or they cannot be decrypted */
+  get(storeId: string): Promise<StoreKeys | null>;
+  set(storeId: string, keys: StoreKeys): Promise<void>;
+  remove(storeId: string): Promise<void>;
+  /** whether keys are saved for the store, readable or not */
+  has(storeId: string): Promise<boolean>;
+  status(): Promise<StoreKeyStorage>;
 }
 
 /**
- * Store access keys, kept apart from settings.json. They are encrypted with
- * Electron's safeStorage (the macOS Keychain). The build is unsigned, so a
- * reinstall can make the Keychain refuse to hand the key back; then the file
- * is reported as locked and the person enters the keys again. If encrypting
- * fails or is unavailable, the keys go to a file that only this macOS user can
- * read, and status() says so, which Settings shows in words.
+ * Store access keys, kept apart from settings.json. Each store's keys are an
+ * independent record encrypted with Electron's safeStorage (the macOS
+ * Keychain). The build is unsigned, so a reinstall can make macOS ask for the
+ * login keychain password before it hands the Keychain key back; the calls are
+ * asynchronous so the app keeps running while that dialog is open. A record
+ * that cannot be decrypted is reported as locked and is left untouched until
+ * its store is given new keys or is disconnected. If encrypting is unavailable
+ * or fails, the record is saved as plain text in a file that only this macOS
+ * user can read, and status() says so, which Settings shows in words.
  *
- * The file sits in its own folder that only this macOS user can enter, and is
- * rewritten as mode 0600 each time. Keys that cannot be read are never thrown
- * away: new keys are saved beside them.
- *
- * Nothing touches safeStorage until a file exists or a key is saved, so an app
- * with no store connected never reaches the Keychain.
+ * The file sits in its own folder that only this macOS user can enter and is
+ * rewritten as mode 0600 each time. Nothing touches safeStorage until a record
+ * is read or a key is saved, so an app with no store connected never reaches
+ * the Keychain.
  */
 export function createVault(file: string, safeStorage: SafeStorageLike): Vault {
-  let cache: Map<string, StoreKeys> | null = null;
-  let mode: StoreKeyStorage["mode"] = "none";
-  let locked = false;
-  let previous: unknown;
+  let records: Record<string, KeyRecord> = {};
+  // a keys file that is not ours to read is moved aside before the next write, never overwritten
+  let unreadable = false;
+  let loaded: Promise<void> | null = null;
+  const readers = new Map<string, Promise<StoreKeys | null>>();
+  // one write at a time, so two changes never write over each other's records
+  let writes: Promise<unknown> = Promise.resolve();
 
-  function read(f: SecretsFile): Map<string, StoreKeys> {
-    const bytes = Buffer.from(f.data, "base64");
-    const json = f.encryption === "safeStorage" ? safeStorage.decryptString(bytes) : bytes.toString("utf8");
-    return new Map(Object.entries(JSON.parse(json) as Record<string, StoreKeys>));
-  }
-
-  function load(): Map<string, StoreKeys> {
-    if (cache) return cache;
-    cache = new Map();
-    let raw: string;
-    try {
-      raw = fs.readFileSync(file, "utf8");
-    } catch {
-      return cache;
-    }
-    let f: SecretsFile | undefined;
-    try {
-      f = JSON.parse(raw) as SecretsFile;
-      cache = read(f);
-      mode = f.encryption === "safeStorage" ? "encrypted" : "user-only";
-    } catch {
-      locked = true;
-      mode = "encrypted";
-      previous = f ?? raw;
-      return cache;
-    }
-    if (f.previous !== undefined) {
+  function load(): Promise<void> {
+    loaded ??= (async () => {
+      let raw: string;
       try {
-        for (const [id, keys] of read(f.previous as SecretsFile)) if (!cache.has(id)) cache.set(id, keys);
+        raw = await fs.promises.readFile(file, "utf8");
       } catch {
-        previous = f.previous;
+        return;
       }
-    }
-    return cache;
+      try {
+        const f = JSON.parse(raw) as SecretsFile;
+        if (f.version !== 1 || typeof f.records !== "object" || f.records === null) throw new Error("unknown format");
+        records = f.records;
+      } catch {
+        unreadable = true;
+      }
+    })();
+    return loaded;
   }
 
-  function save(map: Map<string, StoreKeys>): void {
-    if (map.size === 0 && previous === undefined) {
-      fs.rmSync(file, { force: true });
-      mode = "none";
-      locked = false;
+  async function persist(): Promise<void> {
+    if (Object.keys(records).length === 0) {
+      await fs.promises.rm(file, { force: true });
       return;
     }
-    const json = JSON.stringify(Object.fromEntries(map));
-    let out: SecretsFile;
-    try {
-      if (!safeStorage.isEncryptionAvailable()) throw new Error("encryption unavailable");
-      out = { version: 1, encryption: "safeStorage", data: safeStorage.encryptString(json).toString("base64") };
-    } catch {
-      out = { version: 1, encryption: "user-only", data: Buffer.from(json, "utf8").toString("base64") };
-    }
-    if (previous !== undefined) out.previous = previous;
     const dir = path.dirname(file);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    fs.chmodSync(dir, 0o700);
+    await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+    await fs.promises.chmod(dir, 0o700);
+    if (unreadable) {
+      await fs.promises.rename(file, `${file}.unreadable-${Date.now()}`);
+      unreadable = false;
+    }
     // temp file then rename: a crash never leaves a half-written keys file.
     // chmod because a leftover temp file keeps the mode it was created with.
     const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });
-    fs.chmodSync(tmp, 0o600);
-    fs.renameSync(tmp, file);
-    mode = out.encryption === "safeStorage" ? "encrypted" : "user-only";
-    locked = false;
+    await fs.promises.writeFile(tmp, JSON.stringify({ version: 1, records } satisfies SecretsFile), { mode: 0o600 });
+    await fs.promises.chmod(tmp, 0o600);
+    await fs.promises.rename(tmp, file);
+  }
+
+  const inTurn = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = writes.then(fn, fn);
+    writes = run.catch(() => {});
+    return run;
+  };
+
+  async function open(rec: KeyRecord): Promise<StoreKeys | null> {
+    try {
+      const bytes = Buffer.from(rec.data, "base64");
+      const json = rec.encryption === "safeStorage" ? (await safeStorage.decryptStringAsync(bytes)).result : bytes.toString("utf8");
+      return JSON.parse(json) as StoreKeys;
+    } catch {
+      return null;
+    }
+  }
+
+  function get(id: string): Promise<StoreKeys | null> {
+    let r = readers.get(id);
+    if (!r) {
+      r = load().then(() => (records[id] ? open(records[id]) : null));
+      readers.set(id, r);
+    }
+    return r;
   }
 
   return {
-    get: (id) => load().get(id) ?? null,
-    has: (id) => load().has(id),
-    set(id, keys) {
-      const map = new Map(load());
-      map.set(id, keys);
-      save(map);
-      cache = map;
+    get,
+    async has(id) {
+      await load();
+      return id in records;
     },
-    remove(id) {
-      const map = new Map(load());
-      // keys that could not be read are not in the map, so there is nothing to remove
-      if (!map.delete(id)) return;
-      save(map);
-      cache = map;
-    },
-    status() {
-      // a status read must not wake the Keychain when no file exists
-      if (cache === null && !fs.existsSync(file)) return { mode: "none", locked: false };
-      load();
-      return { mode, locked };
+    set: (id, keys) =>
+      inTurn(async () => {
+        await load();
+        const json = JSON.stringify(keys);
+        let rec: KeyRecord;
+        try {
+          if (!(await safeStorage.isAsyncEncryptionAvailable())) throw new Error("encryption unavailable");
+          rec = { encryption: "safeStorage", data: (await safeStorage.encryptStringAsync(json)).toString("base64") };
+        } catch {
+          rec = { encryption: "user-only", data: Buffer.from(json, "utf8").toString("base64") };
+        }
+        records = { ...records, [id]: rec };
+        await persist();
+        readers.set(id, Promise.resolve(keys));
+      }),
+    remove: (id) =>
+      inTurn(async () => {
+        await load();
+        if (!(id in records)) return;
+        const { [id]: _gone, ...rest } = records;
+        records = rest;
+        await persist();
+        readers.delete(id);
+      }),
+    async status() {
+      await load();
+      const ids = Object.keys(records);
+      if (ids.length === 0) return { mode: unreadable ? "encrypted" : "none", locked: unreadable };
+      const opened = await Promise.all(ids.map(get));
+      return {
+        mode: ids.some((id) => records[id].encryption === "user-only") ? "user-only" : "encrypted",
+        locked: unreadable || opened.some((k) => k === null),
+      };
     },
   };
 }

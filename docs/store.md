@@ -78,20 +78,23 @@ which the away-route store.
 
 The keys are kept in `store-keys/keys.json` in the app's data folder, a folder
 only your macOS user can enter, and the file is rewritten as mode 0600 each time.
-They are encrypted with Electron's `safeStorage` (the macOS Keychain). Meeting
-Scribe is not code-signed by Apple, so after reinstalling it macOS asks for the
-login keychain password before it hands the Keychain key to the new build (the
-check on a scratch app of this kind showed that dialog, with Allow, Always Allow
-and Deny). The app waits for the answer, so Settings can pause until it is
-given. Then:
+Each store has its own record in it, so saving, replacing or disconnecting one
+store never changes another store's record. They are encrypted with Electron's
+`safeStorage` (the macOS Keychain), using its nonblocking calls: Meeting Scribe
+is not code-signed by Apple, so after reinstalling it macOS asks for the login
+keychain password before it hands the Keychain key to the new build (the check
+on a scratch app of this kind showed that dialog, with Allow, Always Allow and
+Deny). While the dialog is open the rest of the app keeps working, and only the
+store that needs those keys waits for the answer. Then:
 
-- if encryption works but the saved file cannot be decrypted (for example after
+- if encryption works but a saved record cannot be decrypted (for example after
   Deny), Settings says the saved keys could not be unlocked and you enter them
-  again; keys you enter are saved beside the unreadable ones, which are kept
-  rather than deleted, and disconnecting a store whose keys cannot be read does
-  not remove them from the file;
-- if encryption is not available or fails when saving, the keys are written to a
-  file that only your macOS user can read, and Settings says so.
+  again; the unreadable records are kept rather than deleted, and disconnecting
+  a store removes only that store's record, readable or not;
+- if encryption is not available or fails when saving, that store's keys are
+  written to the same file as a user-only record, and Settings says so;
+- a keys file that cannot be parsed at all is moved aside as
+  `keys.json.unreadable-<time>` before new keys are written.
 
 A store folder or a Keychain you never use is never touched: the file is only
 read once a store is connected.
@@ -116,7 +119,13 @@ Keys use `/` between segments and are the same on both backends:
 
 A folder store never follows a symbolic link inside the folder: a key whose
 path passes through one is refused, so nothing outside the folder you chose is
-read or written.
+read or written. The folder you choose may itself be reached through a link.
+The check is made on each file operation, not only once before it: a listing
+checks every directory before reading it, files are opened without following a
+final link and confirmed to be the file inside the folder, and a write checks
+the directory before and after it creates its temporary file. Someone who can
+swap folders for links on your disk at exactly the wrong moment is not
+defended against; the store is meant for folders you own.
 
 A folder store keeps each key as a file, so on a case-insensitive file system
 (the macOS default) keys that differ only in case are the same file. Meeting
@@ -132,9 +141,9 @@ HeadObject, PutObject and DeleteObject.
 
 | Field | Meaning |
 |---|---|
-| Endpoint | `https://host[:port]` of the S3 API. Plain `http://` is accepted only for a server on this Mac (`localhost`, `127.0.0.1`, `::1`); any other endpoint must use https |
+| Endpoint | `https://host[:port]` of the S3 API. Plain `http://` is accepted only for a server on this Mac (`localhost`, `127.0.0.1`, `::1`) with path-style addressing, because with the bucket in the host name the request would no longer go to that address; any other endpoint must use https. The rule is checked on the address each request is sent to |
 | Region | the region the bucket lives in; `us-east-1` for servers that ignore it |
-| Bucket | the bucket name |
+| Bucket | the bucket name: letters, numbers, dots, hyphens and underscores, so it cannot change where a request goes |
 | Access key ID, Secret access key | a key that may read, write, list and delete in the bucket |
 | Path-style | on: the bucket is in the path (`endpoint/bucket/key`); off: in the host (`bucket.endpoint/key`) |
 | Folder inside the bucket | optional; the store's root is this folder |
@@ -142,8 +151,9 @@ HeadObject, PutObject and DeleteObject.
 Test connection checks `store.json` when the key may read it, then writes,
 reads back, lists and deletes one `connection-test-…` object inside the part of
 the store the connection is for: `library/` for the shared library, `inbox/` for
-the away route. That is why a team member's key, which reaches `library/` only,
-passes. The probe object is deleted whether or not the test succeeds; if it
+the away route. It lists that part by its own prefix (`library/` or `inbox/`) and
+stops when the probe object appears. That is why a team member's key, which
+reaches `library/` only, passes. The probe object is deleted whether or not the test succeeds; if it
 cannot be, the result says so and names the object. This is the only thing this
 version sends to a store.
 

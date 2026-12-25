@@ -8,7 +8,7 @@ import type {
   StoreTestResult,
 } from "../../shared/types.ts";
 import { folderStore } from "./folderStore.ts";
-import { assertSecureEndpoint, s3Store } from "./s3Store.ts";
+import { assertS3Target, s3Store } from "./s3Store.ts";
 import type { Vault } from "./secrets.ts";
 import { StoreError, type Store } from "./types.ts";
 
@@ -109,7 +109,13 @@ export async function probeStore(store: Store, role: StoreRole = "library"): Pro
       result = { ok: false, error: "The test object was written but did not read back the same." };
     } else {
       let listed = false;
-      for await (const e of store.list(key)) if (e.key === key) listed = true;
+      // the role's own prefix, which is all a scoped key may list; stop at the probe
+      for await (const e of store.list(SCOPE[role])) {
+        if (e.key === key) {
+          listed = true;
+          break;
+        }
+      }
       result = listed
         ? { ok: true }
         : { ok: false, error: `The test object was written but ${SCOPE[role]} could not be listed.` };
@@ -153,8 +159,8 @@ const newId = (): string => `s-${randomBytes(4).toString("hex")}`;
 
 export interface StoreRegistry {
   /** the store assigned to a role, or null when none is (or its keys are missing) */
-  forRole(role: StoreRole): Store | null;
-  state(): StoreState;
+  forRole(role: StoreRole): Promise<Store | null>;
+  state(): Promise<StoreState>;
   /** keys omitted: keep the saved ones. Returns the saved store's id. */
   save(config: Omit<StoreConfig, "id"> & { id?: string }, keys?: StoreKeys): Promise<string>;
   remove(id: string): Promise<void>;
@@ -181,26 +187,24 @@ export function createRegistry(env: {
   };
 
   return {
-    forRole(role) {
+    async forRole(role) {
       const s = env.loadSettings();
       const id = role === "library" ? s.libraryStore : s.awayStore;
       const config = s.stores.find((c) => c.id === id);
       if (!config) return null;
       try {
-        return guard(build(config, config.kind === "s3" ? env.vault.get(config.id) : null));
+        return guard(build(config, config.kind === "s3" ? await env.vault.get(config.id) : null));
       } catch {
         return null;
       }
     },
 
-    state() {
+    async state() {
       const s = env.loadSettings();
-      return {
-        stores: s.stores.map((c) => ({ ...c, hasKeys: c.kind === "folder" || env.vault.has(c.id) })),
-        libraryStore: s.libraryStore,
-        awayStore: s.awayStore,
-        keyStorage: env.vault.status(),
-      };
+      const stores = await Promise.all(
+        s.stores.map(async (c) => ({ ...c, hasKeys: c.kind === "folder" || (await env.vault.get(c.id)) !== null })),
+      );
+      return { stores, libraryStore: s.libraryStore, awayStore: s.awayStore, keyStorage: await env.vault.status() };
     },
 
     save: (input, keys) =>
@@ -208,10 +212,15 @@ export function createRegistry(env: {
         const s = env.loadSettings();
         const id = input.id ?? newId();
         const config = tidy({ ...input, id });
-        if (config.kind === "s3") assertSecureEndpoint(config.endpoint ?? "");
-        if (config.kind === "s3" && keys) env.vault.set(id, keys);
-        // a store switched to a folder has no use for the keys it had
-        if (config.kind === "folder") env.vault.remove(id);
+        if (config.kind === "s3") {
+          assertS3Target(config.endpoint ?? "", config.bucket ?? "", config.pathStyle);
+          // keys are only ever reused from a store that was already a bucket
+          if (keys) await env.vault.set(id, keys);
+          else if (!(await env.vault.has(id))) throw new StoreError("failed", "Enter the access key ID and secret access key.");
+        } else {
+          // a store switched to a folder has no use for the keys it had
+          await env.vault.remove(id);
+        }
         const known = s.stores.some((c) => c.id === id);
         const stores = known ? s.stores.map((c) => (c.id === id ? config : c)) : [...s.stores, config];
         // the first store connected becomes the library; after that the roles
@@ -223,7 +232,7 @@ export function createRegistry(env: {
     remove: (id) =>
       inTurn(async () => {
         const s = env.loadSettings();
-        env.vault.remove(id);
+        await env.vault.remove(id);
         await env.saveSettings({
           stores: s.stores.filter((c) => c.id !== id),
           libraryStore: s.libraryStore === id ? "" : s.libraryStore,
@@ -241,7 +250,7 @@ export function createRegistry(env: {
     async test(config, keys, role = "library") {
       if (offline()) return { ok: false, error: OFFLINE_MESSAGE };
       try {
-        const store = guard(build(config, keys ?? env.vault.get(config.id)));
+        const store = guard(build(config, keys ?? (await env.vault.get(config.id))));
         return await probeStore(store, role);
       } catch (e) {
         return { ok: false, error: e instanceof Error ? e.message : String(e) };

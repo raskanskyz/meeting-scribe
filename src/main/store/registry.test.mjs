@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import http from "node:http";
 import { after, before, test } from "node:test";
 import { createRegistry, OFFLINE_MESSAGE, probeStore } from "./registry.ts";
 import { folderStore } from "./folderStore.ts";
@@ -20,9 +21,9 @@ before(async () => (server = await startS3Server()));
 after(async () => server?.stop());
 
 const plainStorage = {
-  isEncryptionAvailable: () => true,
-  encryptString: (s) => Buffer.from(s, "utf8").reverse(),
-  decryptString: (b) => Buffer.from(b).reverse().toString("utf8"),
+  isAsyncEncryptionAvailable: async () => true,
+  encryptStringAsync: async (s) => Buffer.from(s, "utf8").reverse(),
+  decryptStringAsync: async (b) => ({ result: Buffer.from(b).reverse().toString("utf8"), shouldReEncrypt: false }),
 };
 
 function setup(over = {}, { slowSave = false } = {}) {
@@ -39,7 +40,14 @@ function setup(over = {}, { slowSave = false } = {}) {
     },
     vault,
   });
-  return { registry, vault, dir, settings: () => settings, setOffline: (v) => (settings = { ...settings, offlineMode: v }) };
+  return {
+    registry,
+    vault,
+    dir,
+    settings: () => settings,
+    setSettings: (patch) => (settings = { ...settings, ...patch }),
+    setOffline: (v) => (settings = { ...settings, offlineMode: v }),
+  };
 }
 
 const s3Config = (over = {}) => ({
@@ -58,7 +66,7 @@ test("Offline mode refuses every call on a store opened before it was turned on,
   const t = setup();
   const id = await t.registry.save(s3Config(), keys());
   await t.registry.assign("library", id);
-  const store = t.registry.forRole("library");
+  const store = await t.registry.forRole("library");
   await store.put("k", "v");
   assert.equal((await store.get("k")).length, 1);
 
@@ -70,7 +78,7 @@ test("Offline mode refuses every call on a store opened before it was turned on,
   await assert.rejects(store.head("k"), refused);
   await assert.rejects(store.delete("k"), refused);
   await assert.rejects(async () => { for await (const _ of store.list("")); }, refused);
-  await assert.rejects(t.registry.forRole("library").get("k"), refused);
+  await assert.rejects((await t.registry.forRole("library")).get("k"), refused);
   assert.deepEqual(await t.registry.test({ ...s3Config(), id }), { ok: false, error: OFFLINE_MESSAGE });
   assert.deepEqual(await t.registry.test(s3Config(), keys()), { ok: false, error: OFFLINE_MESSAGE });
   assert.equal(server.requests.length, sent, "no request reached the server while Offline mode was on");
@@ -86,7 +94,7 @@ test("the guard also covers a folder store", async () => {
   const id = await t.registry.save({ name: "Notes", kind: "folder", path: folder });
   await t.registry.assign("library", id);
   t.setOffline(true);
-  await assert.rejects(t.registry.forRole("library").put("k", "v"), { code: "offline" });
+  await assert.rejects((await t.registry.forRole("library")).put("k", "v"), { code: "offline" });
   assert.deepEqual(fs.readdirSync(folder), []);
 });
 
@@ -99,13 +107,13 @@ test("library and away route are separate ids that may be different stores", asy
   await t.registry.assign("away", folderId);
   assert.equal(t.settings().libraryStore, bucketId);
   assert.equal(t.settings().awayStore, folderId);
-  await t.registry.forRole("library").put("who", "bucket");
-  await t.registry.forRole("away").put("who", "folder");
+  await (await t.registry.forRole("library")).put("who", "bucket");
+  await (await t.registry.forRole("away")).put("who", "folder");
   assert.equal(fs.readFileSync(path.join(folder, "who"), "utf8"), "folder");
-  assert.equal(new TextDecoder().decode(await t.registry.forRole("library").get("who")), "bucket");
-  assert.equal(t.registry.forRole("away") === null, false);
+  assert.equal(new TextDecoder().decode(await (await t.registry.forRole("library")).get("who")), "bucket");
+  assert.equal((await t.registry.forRole("away")) === null, false);
   await t.registry.assign("library", "");
-  assert.equal(t.registry.forRole("library"), null);
+  assert.equal(await t.registry.forRole("library"), null);
 });
 
 test("disconnecting a store clears the roles that used it and deletes its keys, and leaves other stores alone", async () => {
@@ -117,9 +125,9 @@ test("disconnecting a store clears the roles that used it and deletes its keys, 
   await t.registry.remove(a);
   assert.equal(t.settings().libraryStore, "");
   assert.equal(t.settings().awayStore, b);
-  assert.equal(t.vault.has(a), false);
-  assert.equal(t.vault.has(b), true);
-  assert.equal(t.registry.forRole("library"), null);
+  assert.equal(await t.vault.has(a), false);
+  assert.equal(await t.vault.has(b), true);
+  assert.equal(await t.registry.forRole("library"), null);
   await assert.rejects(t.registry.assign("library", "s-missing"), /not connected/);
 });
 
@@ -130,16 +138,33 @@ test("the keys are never written to settings, and saving without keys keeps the 
   const written = JSON.stringify(t.settings());
   assert.ok(!written.includes(server.secretAccessKey) && !written.includes(server.accessKeyId));
   assert.equal(t.settings().stores[0].name, "Renamed");
-  assert.deepEqual(t.vault.get(id), keys());
-  assert.deepEqual(t.registry.state().stores[0].hasKeys, true);
+  assert.deepEqual(await t.vault.get(id), keys());
+  assert.deepEqual((await t.registry.state()).stores[0].hasKeys, true);
 });
 
-test("a store with no keys saved gives no store for its role, not a half-working one", async () => {
+test("a bucket cannot be saved without keys, whether new or converted from a folder, and nothing is kept of the refused change", async () => {
   const t = setup();
-  const id = await t.registry.save(s3Config());
-  await t.registry.assign("library", id);
-  assert.equal(t.registry.state().stores[0].hasKeys, false);
-  assert.equal(t.registry.forRole("library"), null);
+  await assert.rejects(t.registry.save(s3Config()), { code: "failed", message: "Enter the access key ID and secret access key." });
+  assert.deepEqual(t.settings().stores, []);
+
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "ms-registry-folder-"));
+  const id = await t.registry.save({ name: "Notes", kind: "folder", path: folder });
+  await assert.rejects(t.registry.save({ ...s3Config(), id }), { message: "Enter the access key ID and secret access key." });
+  assert.equal(t.settings().stores[0].kind, "folder", "the folder store is still a folder");
+  assert.equal((await t.registry.state()).stores[0].hasKeys, true, "a folder reports no keys needed");
+
+  await t.registry.save({ ...s3Config(), id }, keys());
+  assert.equal((await t.registry.state()).stores[0].kind, "s3");
+  assert.deepEqual(await t.vault.get(id), keys());
+});
+
+test("turning a bucket into a folder deletes its keys, and turning it back asks for keys again", async () => {
+  const t = setup();
+  const id = await t.registry.save(s3Config(), keys());
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "ms-registry-folder-"));
+  await t.registry.save({ name: "Notes", kind: "folder", path: folder, id });
+  assert.equal(await t.vault.has(id), false);
+  await assert.rejects(t.registry.save({ ...s3Config(), id }), { message: "Enter the access key ID and secret access key." });
 });
 
 test("Test connection writes, reads back and deletes one probe object and leaves the bucket empty", async () => {
@@ -151,7 +176,7 @@ test("Test connection writes, reads back and deletes one probe object and leaves
   assert.deepEqual(mine, ["GET", "PUT", "GET", "GET", "DELETE", "HEAD"]);
   const urls = server.requests.slice(before);
   assert.match(urls[1], /^PUT \/[^/]+\/probe-ok\/library\/connection-test-[0-9a-f]{12}$/);
-  assert.match(urls[3], /^GET \/[^/]+\?list-type=2&prefix=probe-ok%2Flibrary%2Fconnection-test-/);
+  assert.match(urls[3], /^GET \/[^/]+\?list-type=2&prefix=probe-ok%2Flibrary%2F$/, "the listing asks for the role's own part, not a name only the probe knows");
   const left = [];
   for await (const e of s3Store({ ...s3Config({ prefix: "probe-ok" }), ...keys() }).list("")) left.push(e.key);
   assert.deepEqual(left, [], "the probe object is gone");
@@ -181,11 +206,11 @@ test("Test connection refuses a store whose store.json announces a newer layout 
   assert.deepEqual(await t.registry.test({ id: "", name: "Same", kind: "folder", path: folder }), { ok: true });
 });
 
-test("with no store connected the registry hands out nothing and touches no keys", () => {
+test("with no store connected the registry hands out nothing and touches no keys", async () => {
   const t = setup();
-  assert.equal(t.registry.forRole("library"), null);
-  assert.equal(t.registry.forRole("away"), null);
-  assert.deepEqual(t.registry.state(), {
+  assert.equal(await t.registry.forRole("library"), null);
+  assert.equal(await t.registry.forRole("away"), null);
+  assert.deepEqual(await t.registry.state(), {
     stores: [], libraryStore: "", awayStore: "", keyStorage: { mode: "none", locked: false },
   });
 });
@@ -202,7 +227,7 @@ test("Offline mode turned on in the middle of a listing stops the next page requ
   let sent;
   await assert.rejects(
     (async () => {
-      for await (const e of t.registry.forRole("library").list("k/")) {
+      for await (const e of (await t.registry.forRole("library")).list("k/")) {
         seen.push(e.key);
         if (seen.length === 5) {
           t.setOffline(true);
@@ -240,19 +265,20 @@ test("the first store connected becomes the library; later ones and edits leave 
   assert.equal(t.settings().libraryStore, "", "a role someone cleared stays cleared");
 });
 
-// A stand-in for a team member's key: it reaches library/ and nothing else.
+// A stand-in for a team member's key: it reaches library/ and nothing else,
+// and may list that part by its exact prefix only, as a bucket policy that
+// names the prefix does.
 function libraryOnly(inner, touched) {
-  const ok = (key) => key.startsWith("library/");
-  const gate = (key) => {
+  const gate = (key, allowed) => {
     touched.push(key);
-    if (!ok(key)) throw new StoreError("denied", `Access denied (${key})`);
+    if (!allowed) throw new StoreError("denied", `Access denied (${key})`);
   };
   return {
-    list: async function* (prefix) { gate(prefix); yield* inner.list(prefix); },
-    get: async (key) => (gate(key), inner.get(key)),
-    head: async (key) => (gate(key), inner.head(key)),
-    put: async (key, body, opts) => (gate(key), inner.put(key, body, opts)),
-    delete: async (key) => (gate(key), inner.delete(key)),
+    list: async function* (prefix) { gate(prefix, prefix === "library/"); yield* inner.list(prefix); },
+    get: async (key) => (gate(key, key.startsWith("library/")), inner.get(key)),
+    head: async (key) => (gate(key, key.startsWith("library/")), inner.head(key)),
+    put: async (key, body, opts) => (gate(key, key.startsWith("library/")), inner.put(key, body, opts)),
+    delete: async (key) => (gate(key, key.startsWith("library/")), inner.delete(key)),
   };
 }
 
@@ -263,6 +289,7 @@ test("the probe of the library role passes for a key that reaches library/ only,
   assert.deepEqual(res, { ok: true });
   assert.deepEqual(touched.filter((k) => !k.startsWith("library/")), ["store.json"]);
   assert.ok(touched.some((k) => k.startsWith("library/connection-test-")));
+  assert.ok(touched.includes("library/"), "the listing used the role's own prefix");
   assert.deepEqual(fs.readdirSync(path.join(root, "library")), []);
 });
 
@@ -303,4 +330,87 @@ test("a remote endpoint must use https; only a server on this Mac may use http, 
     await t.registry.save(s3Config({ endpoint }), keys());
   assert.equal(t.settings().stores.length, 4);
   assert.equal(server.requests.length, before);
+});
+
+// A capture server counts what actually reaches it, so "refused" is read from
+// the network side: the address a request is really sent to is what decides.
+async function capture() {
+  const hits = [];
+  const srv = http.createServer((req, res) => (hits.push(`${req.method} ${req.url} host=${req.headers.host}`), res.writeHead(500).end()));
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  return { port: srv.address().port, hits, stop: () => new Promise((r) => srv.close(r)) };
+}
+
+test("the https rule is applied to the address a request really goes to, in both addressing modes, with zero requests when refused", async () => {
+  const a = await capture();
+  const b = await capture();
+  try {
+    const t = setup();
+    // virtual-hosted style puts the bucket in the host name: on a loopback
+    // endpoint that would be a host a server on this Mac does not own
+    const virtual = await t.registry.test(
+      { id: "", ...s3Config({ endpoint: `http://127.0.0.1:${a.port}`, pathStyle: false }) },
+      keys(),
+    );
+    assert.equal(virtual.ok, false);
+    assert.match(virtual.error, /Plain http:\/\/ needs path-style addressing/);
+
+    // a bucket name that bends the host of a virtual-hosted address is refused before any request
+    for (const bucket of [`@127.0.0.1:${b.port}#`, `x.127.0.0.1:${b.port}/`, "bad bucket", "-start", ""]) {
+      for (const pathStyle of [true, false]) {
+        const res = await t.registry.test({ id: "", ...s3Config({ endpoint: `http://127.0.0.1:${a.port}`, bucket, pathStyle }) }, keys());
+        assert.equal(res.ok, false, `bucket ${JSON.stringify(bucket)} ${pathStyle ? "path-style" : "virtual-hosted"}`);
+      }
+    }
+    await assert.rejects(
+      t.registry.save(s3Config({ endpoint: `http://127.0.0.1:${a.port}`, pathStyle: false }), keys()),
+      /Plain http:\/\/ needs path-style addressing/,
+    );
+    assert.deepEqual([a.hits, b.hits], [[], []], "nothing was sent to either address");
+
+    // path-style on loopback is allowed and does reach that server
+    const ok = await t.registry.test({ id: "", ...s3Config({ endpoint: `http://127.0.0.1:${a.port}` }) }, keys());
+    assert.equal(ok.ok, false, "the capture server answers 500");
+    assert.ok(a.hits.length > 0 && b.hits.length === 0);
+  } finally {
+    await a.stop();
+    await b.stop();
+  }
+});
+
+test("a Keychain dialog left open on one bucket's keys does not hold up a folder store or the Offline guard", async () => {
+  const t = setup();
+  const id = await t.registry.save(s3Config(), keys());
+  await t.registry.assign("library", id);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "ms-registry-folder-"));
+  const notes = await t.registry.save({ name: "Notes", kind: "folder", path: folder });
+  await t.registry.assign("away", notes);
+
+  // a fresh app start: the keys file exists, and the first decrypt waits for an answer
+  let answer;
+  const hold = new Promise((r) => (answer = r));
+  const waiting = createVault(path.join(t.dir, "store-keys", "keys.json"), {
+    ...plainStorage,
+    decryptStringAsync: async (b) => (await hold, plainStorage.decryptStringAsync(b)),
+  });
+  const registry = createRegistry({
+    loadSettings: t.settings,
+    saveSettings: async (patch) => t.setSettings(patch),
+    vault: waiting,
+  });
+  const pending = registry.forRole("library");
+  const first = await Promise.race([pending, "still waiting"]);
+  assert.equal(first, "still waiting");
+
+  const away = await registry.forRole("away");
+  await away.put("note", "hello");
+  assert.equal(fs.readFileSync(path.join(folder, "note"), "utf8"), "hello");
+  t.setOffline(true);
+  await assert.rejects(away.get("note"), { code: "offline" });
+  t.setOffline(false);
+
+  answer();
+  const library = await pending;
+  assert.ok(library, "the bucket store is handed out once the answer is given");
+  await library.put("after-unlock", "x");
 });
