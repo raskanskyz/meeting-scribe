@@ -44,6 +44,17 @@ assert.deepEqual(rosterLabels(["דנה", "יואב", "Sam Sample"], true), [
 // track, and the roster does not say which, so the row names people only.
 assert.deepEqual(rosterLabels(["Speaker 1", "Speaker 2"], false), []);
 assert.deepEqual(rosterLabels(["Sam Sample", "Speaker 1"], false), ["Sam Sample"]);
+// Voices told apart, but the mic's speech was not (no owner name set): the
+// list reads the stand-in's track from the transcript, and the row says Mic
+// as the meeting page does (a display finding from the redesign's proof run).
+assert.deepEqual(
+  rosterLabels(["Sam Sample", "Speaker 1", "Speaker 2"], true, { "Speaker 2": "mic" }),
+  ["Sam Sample", "Speaker 1", "Mic"],
+);
+assert.deepEqual(rosterLabels(["Speaker 1", "Speaker 2"], true, { "Speaker 1": "system" }), [
+  "Call audio",
+  "Speaker 2",
+]);
 // the old labels do say which track
 assert.deepEqual(rosterLabels(["Me", "Them"], false), ["Mic", "Call audio"]);
 assert.deepEqual(rosterLabels(["Me", "Alex Example", "Speaker 1"], true), [

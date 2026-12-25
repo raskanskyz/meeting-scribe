@@ -9,6 +9,7 @@ import ts from "typescript";
 import { modelEngine } from "../shared/types.ts";
 import * as recordingFolder from "./recordingFolder.ts";
 import { createSharing } from "./share/sharing.ts";
+import * as standInIndex from "./standInIndex.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -61,6 +62,7 @@ function recordingApp(t, model) {
         trash: async () => {}, appVersion: "test", changed: () => {},
       }),
     },
+    "./standInIndex": standInIndex,
   };
   const module = { exports: {} };
   const source = fs.readFileSync(new URL("./ipc.ts", import.meta.url), "utf8");

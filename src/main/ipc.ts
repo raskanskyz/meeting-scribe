@@ -40,6 +40,7 @@ import {
 import { readSummary, saveSummary, setActionDone } from "./actionItems";
 import { searchTranscripts } from "./searchIndex";
 import { isSharingMode, registerShareIpc } from "./share/ipc";
+import { rosterTracks } from "./standInIndex";
 import { collectScreenContext, type ScreenContext } from "./screenContext";
 import {
   buildTranscriptMd,
@@ -992,6 +993,7 @@ export function registerIpc(win: BrowserWindow): void {
         );
         meta.hasTranscript = fs.existsSync(path.join(recDir, "transcript.md"));
         meta.hasScreen = fs.existsSync(path.join(recDir, "screen.webm"));
+        meta.rosterTracks = await rosterTracks(recDir, meta);
         out.push(meta);
       } catch {
         /* not a recording folder */
@@ -1190,10 +1192,11 @@ export function registerIpc(win: BrowserWindow): void {
           error: error ?? `speaker naming exited with code ${code}`,
         };
       if (changed) share.edited(id);
-      return {
-        changed,
-        meta: await readJson<RecordingMeta>(path.join(dir, "meta.json")),
-      };
+      const meta = await readJson<RecordingMeta>(path.join(dir, "meta.json"));
+      // renumbering can move a track's stand-in to another number, and the
+      // list merges this meta over the row's
+      if (meta) meta.rosterTracks = await rosterTracks(dir, meta);
+      return { changed, meta };
     },
   );
 

@@ -352,6 +352,9 @@ export interface RecordingMeta {
   audioDeletedAt?: string;
   /** a screen.webm video exists for this recording (computed, like hasTranscript) */
   hasScreen?: boolean;
+  /** the track each whole-track stand-in in `speakers` names, read from
+   *  transcript.json when voices were told apart (computed, like hasTranscript) */
+  rosterTracks?: Record<string, TrackName>;
   /** absent = captured on this Mac */
   source?: RecordingSource;
   /** the phone that recorded it, when one did */

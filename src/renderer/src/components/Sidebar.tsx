@@ -834,7 +834,11 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
               group !== lastGroup ? <p className="sec-h">{group}</p> : null;
             lastGroup = group;
             const voicesNamed = r.diarization === "ok";
-            const names = rosterLabels(r.speakers ?? [], voicesNamed);
+            const names = rosterLabels(
+              r.speakers ?? [],
+              voicesNamed,
+              r.rosterTracks,
+            );
             const count = names.length ? "" : headcount(r, voicesNamed);
             const snippet = snippets[r.id];
             const match = lines?.byId.get(r.id);

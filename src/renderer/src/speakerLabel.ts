@@ -1,12 +1,11 @@
 import type { TrackName } from "../../shared/types";
+// The extension lets node run this module for its test without a bundler.
+import { PLACEHOLDER } from "../../shared/standIns.ts";
 
 export const TRACK_NAME: Record<TrackName, string> = {
   mic: "Mic",
   system: "Call audio",
 };
-
-/** the numbered stand-in the transcriber gives a voice nobody has named */
-const PLACEHOLDER = /^Speaker \d+$/;
 
 /**
  * The name to show for a speaker as the transcript stores it.
@@ -34,13 +33,19 @@ export function isPerson(speaker: string): boolean {
 /**
  * The names for a meeting's row in the list, from its saved roster.
  *
- * The roster holds names without their track, so only the old labels can be
- * translated here. Where no voice was told apart (naming was off or failed),
- * every numbered stand-in names a whole track and not a person, and which
- * track is not saved with it: those are left out.
+ * The roster holds names without their track. Where voices were told apart,
+ * `tracks` (read from the transcript by the list) names the track behind a
+ * stand-in for speech no voice covered, so the row reads that track as the
+ * meeting page does. Where no voice was told apart (naming was off or
+ * failed), every numbered stand-in names a whole track and not a person, and
+ * the list does not read which: those are left out.
  */
-export function rosterLabels(speakers: string[], voicesNamed: boolean): string[] {
+export function rosterLabels(
+  speakers: string[],
+  voicesNamed: boolean,
+  tracks: Record<string, TrackName> = {},
+): string[] {
   return speakers
     .filter((name) => voicesNamed || !PLACEHOLDER.test(name))
-    .map((name) => speakerLabel(name));
+    .map((name) => speakerLabel(name, tracks[name]));
 }
