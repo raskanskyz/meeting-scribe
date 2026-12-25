@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { test } from "node:test";
 import { modelEngine } from "../shared/types.ts";
 import { loadTs } from "./loadTs.mjs";
@@ -7,23 +8,24 @@ const { createLiveTranscriber, liveTranscriptionWanted } = loadTs("./liveTranscr
   "../shared/types": { modelEngine },
 });
 
-// Source: MES-38's plan, part 1: the in-call transcriber waits while the Mac is
-// hot, gets one restart if it fails, and never takes the recording down with it.
+// Intent: the in-call transcriber waits while the Mac is hot, gets one restart if
+// it fails, never takes the recording down with it and never holds up Stop.
 const until = async (cond) => {
   for (let i = 0; i < 1000 && !cond(); i++) await new Promise((r) => setTimeout(r, 2));
   assert.ok(cond(), "condition not reached");
 };
 
-function harness() {
+function harness(extra = {}) {
   const procs = [];
   const logs = [];
   const state = { hot: false };
   const live = createLiveTranscriber({
-    spawn: (args) => {
+    spawn: (args, onEvent) => {
       let exit;
-      const proc = { args, sent: [], cancelled: false, promise: new Promise((r) => { exit = r; }) };
+      const proc = { args, onEvent, sent: [], cancelled: false, promise: new Promise((r) => { exit = r; }) };
       proc.exit = exit;
       proc.cancel = () => { proc.cancelled = true; exit(143); };
+      proc.kill = () => { proc.killed = true; };
       proc.send = (m) => proc.sent.push(m);
       procs.push(proc);
       return proc;
@@ -31,6 +33,7 @@ function harness() {
     hot: async () => state.hot,
     log: (m) => logs.push(m),
     pollMs: 5,
+    ...extra,
   });
   return { live, procs, logs, state };
 }
@@ -66,6 +69,49 @@ test("stopping returns only once the process has exited and starts no restart", 
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(procs.length, 1);
   assert.equal(live.running(), false);
+});
+
+test("a transcriber that ignores SIGTERM is killed and stopping still returns", async () => {
+  // a real child that ignores SIGTERM, as a sidecar wedged in a GPU call would
+  const child = spawn(process.execPath, ["-e", "process.on('SIGTERM',()=>{});setInterval(()=>{},1000);console.log('up')"], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  await new Promise((r) => child.stdout.once("data", r));
+  const promise = new Promise((r) => child.on("close", (code, signal) => r(signal ?? code)));
+  const live = createLiveTranscriber({
+    spawn: () => ({
+      promise,
+      cancel: () => child.kill("SIGTERM"),
+      kill: () => child.kill("SIGKILL"),
+      send: () => {},
+    }),
+    hot: async () => false,
+    log: () => {},
+    pollMs: 1000,
+    stopWaitMs: 200,
+  });
+  live.start(["--dir", "d"]);
+  const t0 = Date.now();
+  await live.stop();
+  assert.equal(await promise, "SIGKILL");
+  assert.ok(Date.now() - t0 >= 200 && Date.now() - t0 < 3000);
+});
+
+test("stopping logs no error for the exit its own SIGTERM causes", async () => {
+  const { live, procs, logs } = harness();
+  live.start(["--dir", "d"]);
+  const stopped = live.stop();
+  procs[0].onEvent({ type: "error", message: "exit 143" });
+  await stopped;
+  assert.deepEqual(logs, []);
+});
+
+test("an error the transcriber reports while it runs is logged", async (t) => {
+  const { live, procs, logs } = harness();
+  t.after(() => live.stop());
+  live.start(["--dir", "d"]);
+  procs[0].onEvent({ type: "error", message: "decode failed" });
+  assert.deepEqual(logs, ["live transcription: decode failed"]);
 });
 
 for (const [why, s, model, downloaded, wanted] of [

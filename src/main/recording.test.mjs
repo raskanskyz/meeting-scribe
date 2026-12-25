@@ -43,6 +43,7 @@ function recordingApp(t, model, settings = {}) {
     "./captureStatus": { setCaptureRecording: (rec) => captureStates.push(rec) },
     // opens a network listener when a phone is paired; none is in these tests
     "./phoneIpc": { registerPhoneIpc: () => {} },
+    "./settingsFile": loadTs("./settingsFile.ts", {}),
     "./powerState": { machineIsHot: async () => false },
     "./liveTranscribe": loadTs("./liveTranscribe.ts", { "../shared/types": { modelEngine } }),
     "./sidecar": { runSidecar: (args, _onEvent, _env, script, interactive) => {
@@ -222,9 +223,9 @@ for (const [source, flagged] of [["phone", true], ["import", true], ["mac", fals
   });
 }
 
-// Source: MES-38's plan, part 1 (transcribe during the call) and part 3 (reuse
-// after Stop). Pull request 10's idle recording stays for the switch off, for
-// Offline mode and for models the in-call sidecar is not measured on.
+// Intent: the call is transcribed while it is recorded and the step after Stop
+// reuses that text. Recording stays as it was with the switch off, in Offline
+// mode and for models the in-call transcriber was not measured on.
 const MLX = "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx";
 const online = { offlineMode: false, transcribeDuringCall: true };
 
@@ -266,6 +267,15 @@ for (const [why, model, settings] of [
     assert.equal(app.calls.length, 1);
   });
 }
+
+test("a new recording replaces an in-call transcriber left by a call whose window crashed", async (t) => {
+  const app = recordingApp(t, MLX, online);
+  await app.invoke("rec:begin");
+  await app.invoke("rec:begin");
+  assert.equal(app.liveRuns.length, 2);
+  assert.equal(app.liveRuns[0].cancelled, true);
+  assert.equal(app.liveRuns[1].cancelled, false);
+});
 
 test("a model that is not downloaded gets no transcription during the call", async (t) => {
   const app = recordingApp(t, MLX, { ...online, language: "en", modelMap: { en: "mlx-community/not-downloaded" } });

@@ -8,7 +8,7 @@
 #   "mlx-whisper",
 # ]
 # ///
-"""Transcribing during the call (MES-38 part 1) and reusing it after Stop (part 3).
+"""Transcribing during the call and reusing that text after Stop.
 
 Run: uv run tests/test_live_follow.py
 
@@ -20,11 +20,11 @@ own loop all run for real.
 
 Intents:
   - the sidecar following a file that is still growing cuts the same stretches,
-    from the same samples, as a decode of the finished file (card MES-38, builder's tests)
+    from the same samples, as a decode of the finished file
   - the transcript with reuse equals the one without, and only the stretches
-    the call did not close are transcribed after Stop (card MES-38, reuse after Stop)
+    the call did not close are transcribed after Stop
   - text made for other samples, another model or another language is never reused
-  - only samples not yet transcribed stay in memory (card MES-38, builder's spec)
+  - only samples not yet transcribed stay in memory
 """
 import json
 import os

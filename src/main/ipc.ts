@@ -931,6 +931,8 @@ export function registerIpc(win: BrowserWindow): void {
     await fsp.mkdir(path.join(s.recordingsDir, id), { recursive: true });
 
     const model = modelFor(s, s.language);
+    // a transcriber left from a call whose window crashed would make start() a no-op
+    await live.stop();
     if (liveTranscriptionWanted(s, model, isDownloaded(model)))
       live.start([
         "--dir",

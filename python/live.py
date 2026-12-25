@@ -43,31 +43,26 @@ CTX = 64   # samples of the previous window the model reads as context
 
 class TailReader:
     """File object for PyAV over a file that is still growing. read() waits at
-    the end for the writer instead of reporting end of file, until stop()."""
+    the end for the writer instead of reporting end of file; the process ends
+    when the app closes its stdin or sends SIGTERM, so there is no end here."""
 
     def __init__(self, path):
         self.path = path
         self.pos = 0
-        self.stopped = False
         self.f = None
 
     def read(self, n):
         while True:
             if self.f is None:
-                if os.path.exists(self.path):
-                    self.f = open(self.path, "rb")
-                elif self.stopped:
-                    return b""
-                else:
+                if not os.path.exists(self.path):
                     time.sleep(0.25)
                     continue
+                self.f = open(self.path, "rb")
             size = os.fstat(self.f.fileno()).st_size
             if self.pos < size:
                 data = self.f.read(min(n, size - self.pos))
                 self.pos += len(data)
                 return data
-            if self.stopped:
-                return b""
             time.sleep(0.05)
 
 
@@ -201,9 +196,8 @@ def decode(track, out, failed):
         with av.open(track.reader, mode="r", format="matroska", metadata_errors="ignore") as c:
             for frame in c.decode(audio=0):
                 put(res.resample(frame))
-        put(res.resample(None))
-        if pending:
-            out.put((track.name, np.concatenate(pending)))
+        # the reader never reports end of file, so the demuxer giving up is a failure
+        failed.append(f"{track.name}: the recording stopped being readable")
     except Exception as e:  # noqa: BLE001 - reported, then the process exits for a restart
         failed.append(f"{track.name}: {type(e).__name__}: {e}")
 

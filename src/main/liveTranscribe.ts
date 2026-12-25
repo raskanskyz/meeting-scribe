@@ -6,6 +6,8 @@ import { modelEngine } from "../shared/types";
 export interface LiveSidecar {
   promise: Promise<number>;
   cancel: () => void;
+  /** SIGKILL to the process and whatever it started */
+  kill: () => void;
   send: (message: object) => void;
 }
 
@@ -18,6 +20,8 @@ export interface LiveDeps {
   hot: () => Promise<boolean>;
   log: (message: string) => void;
   pollMs?: number;
+  /** how long stop() waits after SIGTERM before it kills the process (default 5 s) */
+  stopWaitMs?: number;
 }
 
 /**
@@ -49,6 +53,7 @@ interface Run {
 
 export function createLiveTranscriber(deps: LiveDeps) {
   const pollMs = deps.pollMs ?? 15_000;
+  const stopWaitMs = deps.stopWaitMs ?? 5_000;
   let run: Run | null = null;
 
   const check = async (r: Run) => {
@@ -61,7 +66,8 @@ export function createLiveTranscriber(deps: LiveDeps) {
   const launch = (r: Run) => {
     r.paused = false;
     r.proc = deps.spawn(r.args, (ev) => {
-      if (ev.type === "error") deps.log(`live transcription: ${String(ev.message)}`);
+      // runSidecar reports the exit code 143 of the SIGTERM at Stop as an error
+      if (ev.type === "error" && !r.stopping) deps.log(`live transcription: ${String(ev.message)}`);
     });
     const proc = r.proc;
     void proc.promise.then(
@@ -95,7 +101,8 @@ export function createLiveTranscriber(deps: LiveDeps) {
       launch(r);
     },
     /** Ends the process and returns once it has exited, so nothing is still
-     *  appending to live.jsonl or holding the GPU when the step after Stop starts. */
+     *  appending to live.jsonl or holding the GPU when the step after Stop starts.
+     *  A process still alive after stopWaitMs is killed: Stop never waits on it. */
     async stop(): Promise<void> {
       const r = run;
       if (!r) return;
@@ -103,7 +110,16 @@ export function createLiveTranscriber(deps: LiveDeps) {
       r.stopping = true;
       clearInterval(r.timer);
       r.proc.cancel();
-      await r.proc.promise.catch(() => 1);
+      const exited = r.proc.promise.then(() => true, () => true);
+      const wait = (ms: number) =>
+        new Promise<boolean>((resolve) => {
+          const t = setTimeout(() => resolve(false), ms);
+          void exited.then(() => clearTimeout(t));
+        });
+      if (await Promise.race([exited, wait(stopWaitMs)])) return;
+      deps.log("live transcription did not exit when asked; killing it");
+      r.proc.kill();
+      await Promise.race([exited, wait(stopWaitMs)]);
     },
     running: () => run !== null,
   };
