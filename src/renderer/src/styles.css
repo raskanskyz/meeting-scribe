@@ -1051,6 +1051,102 @@ input.title-input:focus {
   color: var(--ft);
   font-size: 11.5px;
 }
+.ask {
+  margin-top: 24px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  background: var(--pn2);
+  box-shadow: inset 0 0 0 1px var(--ln);
+}
+.ask-h {
+  color: var(--dm);
+  font: 400 12px/1.4 var(--sans);
+}
+.ask-q {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.ask-q input {
+  flex: 1;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--ln);
+  border-radius: 0;
+  background: none;
+  font: italic 15px/1.4 var(--read);
+}
+.ask-q input:focus {
+  border-bottom-color: var(--acc);
+}
+.ask-q button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+.ask-a {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ln);
+}
+.ask .warn-banner {
+  margin: 10px 0 0;
+}
+.ask-asked {
+  margin-bottom: 4px;
+  color: var(--dm);
+  font: italic 14px/1.4 var(--read);
+  overflow-wrap: anywhere;
+}
+.ask-text {
+  font: 15px/1.5 var(--read);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ask-link {
+  white-space: nowrap;
+}
+.ask-cite {
+  display: inline;
+  height: auto;
+  padding: 0;
+  border-radius: 2px;
+  background: none;
+  box-shadow: none;
+  color: var(--acci);
+  font: 12px/1.4 var(--sans);
+}
+/* the name is a box of its own so a long one can be cut short, and a box
+   does not take its parent's underline */
+.ask-cite,
+.ask-cite bdi {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--acci) 40%, transparent);
+  text-underline-offset: 2px;
+}
+.ask-cite bdi {
+  display: inline-block;
+  max-width: 18em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.ask-cite:hover:not(:disabled) {
+  background: none;
+}
+.ask-cite:hover:not(:disabled),
+.ask-cite:hover:not(:disabled) bdi {
+  text-decoration-color: currentColor;
+}
+.ask-meta {
+  margin-top: 8px;
+  color: var(--ft);
+  font-size: 11.5px;
+}
 .screen {
   display: block;
   width: 100%;
@@ -1149,6 +1245,13 @@ input.title-input:focus {
 }
 .seg.turn {
   margin-top: 10px;
+}
+.seg.cited {
+  background: color-mix(in srgb, var(--acc) 8%, transparent);
+  box-shadow: inset 2px 0 0 var(--acc);
+}
+.seg.cited[dir="rtl"] {
+  box-shadow: inset -2px 0 0 var(--acc);
 }
 .seg.on {
   background: var(--hl);
@@ -2112,6 +2215,7 @@ button.tl-name:hover .tl-name-text,
 }
 .search input:focus-visible,
 input.title-input:focus-visible,
+.ask-q input:focus-visible,
 .ribbon input:focus-visible,
 .theme input:focus-visible {
   outline: 0;

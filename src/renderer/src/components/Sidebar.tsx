@@ -1031,7 +1031,7 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
             onSettings(await api.setSettings({ offlineMode: on }))
           }
           label="Offline mode"
-          title="Offline mode: nothing leaves this Mac (no downloads, polish or summaries)"
+          title="Offline mode: nothing leaves this Mac (no downloads, polish, summaries or questions)"
         />
         <span>Offline</span>
         <button

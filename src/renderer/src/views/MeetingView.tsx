@@ -1,6 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Check, Pencil } from "lucide-react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { Check, Pencil, Sparkles } from "lucide-react";
 import { api } from "../api";
+import { citedRow, type AskState } from "../ask";
+import { fmtTs } from "../fmt";
 import { summaryClipboardSections } from "../summaryClipboard";
 import { SPEAKER_COLORS } from "../speakerColors";
 import { meetingWhen } from "../days";
@@ -18,13 +27,15 @@ import Transcript from "../components/Transcript";
 import type { FoundLine } from "../components/Sidebar";
 import type { AiJobType, AiNotice } from "../aiJobs";
 import { lineMarks, phrasePattern, searchText } from "../../../shared/search";
-import type {
-  ProviderStatus,
-  MeetingSummary,
-  RecordingMeta,
-  SpeakerInfo,
-  TranscribeProgress,
-  TranscriptSegment,
+import {
+  ASK_MAX_QUESTION_CHARS,
+  type AskCite,
+  type ProviderStatus,
+  type MeetingSummary,
+  type RecordingMeta,
+  type SpeakerInfo,
+  type TranscribeProgress,
+  type TranscriptSegment,
 } from "../../../shared/types";
 
 interface Props {
@@ -42,6 +53,13 @@ interface Props {
   /** bumped when an action item of any meeting was ticked or opened again */
   ticks: number;
   onActionDone: (index: number, text: string, done: boolean) => void;
+  /** the AI tool chosen in Settings and whether it was found; null until read */
+  ai: (ProviderStatus & { name: string }) | null;
+  /** Offline mode is on: nothing may be sent to an AI tool */
+  offline: boolean;
+  /** the question last asked of this meeting (owned by App, like `job`) */
+  ask?: AskState;
+  onAsk: (question: string) => void;
   onGenerate: () => void;
   onLint: () => void;
   onRename: (title: string) => void;
@@ -72,6 +90,10 @@ export default function MeetingView({
   plan,
   ticks,
   onActionDone,
+  ai,
+  offline,
+  ask,
+  onAsk,
   onGenerate,
   onLint,
   onRename,
@@ -83,7 +105,6 @@ export default function MeetingView({
   const [segs, setSegs] = useState<TranscriptSegment[] | null>(null);
   const [speakers, setSpeakers] = useState<SpeakerInfo[]>([]);
   const [summary, setSummary] = useState<MeetingSummary | null>(null);
-  const [ai, setAi] = useState<(ProviderStatus & { name: string }) | null>(null);
   const [showTx, setShowTx] = useState(true);
   const [editTitle, setEditTitle] = useState<string | null>(null);
   const [curTime, setCurTime] = useState(0);
@@ -108,7 +129,6 @@ export default function MeetingView({
   useEffect(() => {
     api.getTranscriptSegments(rec.id).then(setSegs);
     api.getSpeakers(rec.id).then(setSpeakers);
-    api.providerStatus().then(setAi);
   }, [rec.id, job, progress?.phase]);
 
   // The summary is also read again after a tick, which the list beside this
@@ -212,6 +232,10 @@ export default function MeetingView({
   };
   const seek = (sec: number) => playerRef.current?.seek(sec);
 
+  // the line an answer's link last showed; only the line last asked for is
+  // marked, so a search opening or a new question takes the mark away
+  const [cited, setCited] = useState<number | null>(null);
+
   const query = find?.query;
   const marks = useMemo(() => {
     const phrase = query && phrasePattern(query);
@@ -227,6 +251,9 @@ export default function MeetingView({
     n: number;
   } | null>(null);
   const wentTo = useRef(0);
+  // search openings and pressed links both ask for a line; each ask gets a
+  // new number so the same line can be asked for again
+  const shows = useRef(0);
   useEffect(() => {
     if (!find || !segs?.length || wentTo.current === find.n) return;
     wentTo.current = find.n;
@@ -241,8 +268,45 @@ export default function MeetingView({
     playerRef.current?.moveTo(segs[line].start);
     // a meeting whose audio was deleted has no player to say where it is
     setCurTime(segs[line].start);
-    setShownLine({ line, n: find.n });
+    setCited(null);
+    setShownLine({ line, n: ++shows.current });
   }, [find, segs]);
+
+  // a question that got no answer stays in the field, to be sent again
+  const [question, setQuestion] = useState(
+    ask && !ask.answer ? ask.question : "",
+  );
+  const asking = !!ask?.pending;
+  const answered = ask?.answer;
+  useEffect(() => {
+    if (answered) setQuestion("");
+  }, [answered]);
+  const canAsk = !offline && !!ai?.available;
+  const sendQuestion = () => {
+    if (!canAsk || asking || !question.trim()) return;
+    setCited(null);
+    onAsk(question.trim());
+  };
+  const openCite = (cite: AskCite) => {
+    const seg = citedRow(segs ?? [], cite);
+    setShowTx(true);
+    setCited(seg === -1 ? null : seg);
+    if (seg !== -1) setShownLine({ line: seg, n: ++shows.current });
+    seek(cite.start);
+  };
+  const citeLabel = (cite: AskCite) => {
+    const row = (segs ?? [])[citedRow(segs ?? [], cite)];
+    return (
+      <>
+        {row && (
+          <>
+            <bdi>{speakerLabel(row.speaker, row.cluster)}</bdi> at{" "}
+          </>
+        )}
+        {fmtTs(cite.start)}
+      </>
+    );
+  };
 
   const copySection = (key: string, text: string) => {
     api.copyText(text).then(() => {
@@ -544,6 +608,108 @@ export default function MeetingView({
             </section>
           )}
 
+          {hasText && (
+            <section className="ask" aria-labelledby="ask-h">
+              <h2 className="ask-h" id="ask-h">
+                Ask about this meeting
+              </h2>
+              <form
+                className="ask-q"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  sendQuestion();
+                }}
+              >
+                <input
+                  aria-labelledby="ask-h"
+                  aria-describedby="ask-note"
+                  placeholder="What did we decide?"
+                  value={question}
+                  maxLength={ASK_MAX_QUESTION_CHARS}
+                  dir={question ? textDir(question) : undefined}
+                  disabled={!canAsk || asking}
+                  onChange={(e) => setQuestion(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  disabled={!canAsk || asking || !question.trim()}
+                >
+                  <Sparkles size={12} aria-hidden="true" />
+                  Ask
+                </button>
+              </form>
+              <p className="hint" id="ask-note">
+                {offline
+                  ? "Offline mode is on, so nothing is sent to an AI tool. Turn Offline off, below the meeting list, to ask."
+                  : ai === null
+                    ? "Checking for the AI tool…"
+                    : ai.available
+                      ? `Sends your question and this meeting's transcript to your locally installed ${ai.name}, on your own login.`
+                      : `${ai.reason}. Install ${ai.name} and sign in to ask, pick another tool or set the binary path in Settings.`}
+              </p>
+              {asking && (
+                <div className="ask-a">
+                  <p className="hint">
+                    Reading the transcript with {ai?.name ?? "the AI tool"}…
+                  </p>
+                  <span className="bar indeterminate">
+                    <i />
+                  </span>
+                </div>
+              )}
+              {ask?.error && !asking && (
+                <div className="warn-banner">{ask.error}</div>
+              )}
+              {answered && !asking && (
+                <div className="ask-a">
+                  <p className="ask-asked" dir={textDir(ask.question)}>
+                    {ask.question}
+                  </p>
+                  <p
+                    className="ask-text"
+                    dir={textDir(answered.parts.map((p) => p.text).join(" "))}
+                  >
+                    {answered.parts.map((part, i) => {
+                      // the mark closing a statement stays on the line of the
+                      // statement's last link, never alone on the next one
+                      const closing = (text = "") =>
+                        /^[.,;:!?)\]…]+/.exec(text)?.[0] ?? "";
+                      const close = closing(answered.parts[i + 1]?.text);
+                      const text = answered.parts[i - 1]?.cites.length
+                        ? part.text.slice(closing(part.text).length)
+                        : part.text;
+                      return (
+                        <Fragment key={i}>
+                          {text}
+                          {part.cites.map((cite, j) => (
+                            <Fragment key={cite.seg}>
+                              {" "}
+                              <span className="ask-link">
+                                <button
+                                  type="button"
+                                  className="ask-cite"
+                                  dir="ltr"
+                                  title="Show this moment in the transcript"
+                                  onClick={() => openCite(cite)}
+                                >
+                                  {citeLabel(cite)}
+                                </button>
+                                {j === part.cites.length - 1 && close}
+                              </span>
+                            </Fragment>
+                          ))}
+                        </Fragment>
+                      );
+                    })}
+                  </p>
+                  <p className="ask-meta">
+                    Answered by local {answered.provider} · {answered.model}
+                  </p>
+                </div>
+              )}
+            </section>
+          )}
+
           {rec.hasScreen && (
             <section aria-label="Screen recording">
               <h2 className="a-h">Screen recording</h2>
@@ -640,6 +806,7 @@ export default function MeetingView({
                   onSeek={seek}
                   marks={marks}
                   shown={shownLine}
+                  cited={cited}
                 />
               )}
             </section>

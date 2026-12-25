@@ -568,7 +568,7 @@ export default function SettingsSheet({
                   <span>Offline mode - nothing leaves this Mac</span>
                 </label>
                 <p className="hint">
-                  Disables AI polish and summaries, blocks model downloads, and
+                  Disables AI polish, summaries and questions, blocks model downloads, and
                   forces the transcription sidecars fully offline
                   (transcription and speaker identification run from
                   already-downloaded local models). Recordings and transcripts

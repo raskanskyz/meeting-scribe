@@ -7,6 +7,7 @@ import {
   type CalendarResult,
   type DownloadProgress,
   type IngestResult,
+  type ProviderStatus,
   type RecordingMeta,
   type ScreenSource,
   type Settings,
@@ -23,6 +24,7 @@ import Sidebar, {
 } from "./components/Sidebar";
 import RecordBar from "./components/RecordBar";
 import type { AiJobType, AiNotice } from "./aiJobs";
+import type { AskState } from "./ask";
 import { modalOpen } from "./modalFocus";
 import {
   nextProgress,
@@ -145,8 +147,20 @@ export default function App() {
   >({});
   const activeAi = useRef<Set<string>>(new Set());
 
+  // the question asked of each meeting and its answer live here for the same
+  // reason, and only here: they are gone when the window closes
+  const [asks, setAsks] = useState<Record<string, AskState | undefined>>({});
+  const asking = useRef<Set<string>>(new Set());
+
+  // the AI tool chosen in Settings and whether it was found, with the choice
+  // it was read for; null until read
+  const [aiTool, setAiTool] = useState<{
+    status: ProviderStatus & { name: string };
+    choice: string;
+  } | null>(null);
+  const toolReads = useRef(0);
   // which optional steps a job will run, for the four-step progress
-  const [aiAvailable, setAiAvailable] = useState(false);
+  const aiAvailable = !!aiTool?.status.available;
   const [speakerModelReady, setSpeakerModelReady] = useState(false);
 
   const openRec = recs?.find((r) => r.id === openId) ?? null;
@@ -195,6 +209,8 @@ export default function App() {
       snippetsRead.current = new Set();
       setSnippets({});
       setActions({});
+      asking.current = new Set();
+      setAsks({});
       setOpenId(null);
       setRecs(null);
     }
@@ -301,6 +317,23 @@ export default function App() {
     [rereadSnippet],
   );
 
+  const askMeeting = useCallback(async (id: string, question: string) => {
+    if (asking.current.has(id)) return;
+    asking.current.add(id);
+    const folder = folderRead.current;
+    setAsks((p) => ({ ...p, [id]: { question, pending: true } }));
+    const res = await api
+      .askMeeting(id, question)
+      .catch((e) => ({ answer: undefined, error: String(e) }));
+    // another recordings folder is open now: this id names another meeting there
+    if (folder !== folderRead.current) return;
+    asking.current.delete(id);
+    setAsks((p) => ({
+      ...p,
+      [id]: { question, answer: res.answer, error: res.error },
+    }));
+  }, []);
+
   useEffect(() => {
     api.getSettings().then(setSettings);
   }, []);
@@ -311,21 +344,23 @@ export default function App() {
   }, [settings?.systemCapture, settings?.outputDevice]);
 
   // Settings re-detects the tools on its own (Check again, or coming back
-  // from an install), so the answer is read again when the sheet closes and
-  // when the window regains focus
+  // from an install), so the answer is read again when the sheet closes, when
+  // the window regains focus and when a meeting opens, whose page names the tool
   const sheetOpen = sheet !== null;
+  const toolChoice = `${settings?.provider}\n${settings?.claudeBinary}\n${settings?.codexBinary}`;
   useEffect(() => {
-    const read = () =>
-      api.providerStatus().then((s) => setAiAvailable(s.available));
+    // finding a tool can take seconds, so reads can land out of order: only
+    // the newest one counts, or the page could name a tool no longer chosen
+    const read = () => {
+      const n = ++toolReads.current;
+      return api.providerStatus().then((status) => {
+        if (n === toolReads.current) setAiTool({ status, choice: toolChoice });
+      });
+    };
     void read();
     window.addEventListener("focus", read);
     return () => window.removeEventListener("focus", read);
-  }, [
-    settings?.provider,
-    settings?.claudeBinary,
-    settings?.codexBinary,
-    sheetOpen,
-  ]);
+  }, [toolChoice, sheetOpen, openId]);
 
   useEffect(() => {
     const read = () =>
@@ -887,6 +922,10 @@ export default function App() {
             onActionDone={(index, text, done) =>
               setActionDone(openRec.id, index, text, done)
             }
+            ai={aiTool?.choice === toolChoice ? aiTool.status : null}
+            offline={settings.offlineMode}
+            ask={asks[openRec.id]}
+            onAsk={(question) => askMeeting(openRec.id, question)}
             onGenerate={() => runAiJob(openRec.id, "summary")}
             onLint={() => runAiJob(openRec.id, "lint")}
             onRename={(next) => rename(openRec.id, next)}

@@ -16,6 +16,8 @@ interface Props {
   marks?: Map<number, [number, number][]>;
   /** a line to bring into view; `n` changes each time one is asked for */
   shown?: { line: number; n: number } | null;
+  /** the line an answer's link last showed, marked until another is */
+  cited?: number | null;
 }
 
 /** segments playing at `t`; overlap is common (two people at once) */
@@ -32,6 +34,7 @@ export default function Transcript({
   onSeek,
   marks,
   shown,
+  cited,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const playing = playingAt(segs, curTime);
@@ -55,9 +58,9 @@ export default function Transcript({
     if (follow) bring(active, "smooth");
   }, [active, follow]);
 
-  // A line opened from a search result is shown whether or not the page
-  // follows playback. This runs after the effect above so that, when both
-  // move the page at once, it is this line the page stops at.
+  // A line opened from a search result or an answer's link is shown whether
+  // or not the page follows playback. This runs after the effect above so
+  // that, when both move the page at once, it is this line the page stops at.
   const asked = shown?.n;
   useEffect(() => {
     if (shown) bring(shown.line, "auto");
@@ -71,6 +74,7 @@ export default function Transcript({
         const who = speakerLabel(s.speaker, s.cluster);
         let cls = turn ? "seg turn" : "seg";
         if (playing.includes(i)) cls += " on";
+        if (cited === i) cls += " cited";
         return (
           <p
             className={cls}
