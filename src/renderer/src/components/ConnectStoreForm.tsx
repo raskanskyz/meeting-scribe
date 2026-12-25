@@ -72,6 +72,8 @@ export default function ConnectStoreForm({ existing, offline, role = "library", 
     bucket,
     prefix,
     pathStyle,
+    // set from Settings, not from this form: editing the address keeps it
+    ...(existing?.shareAudio ? { shareAudio: true } : {}),
   });
 
   const test = async () => {

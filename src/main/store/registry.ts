@@ -148,6 +148,7 @@ function tidy(c: StoreConfig): StoreConfig {
     bucket: t(c.bucket),
     prefix: t(c.prefix)?.replace(/^\/+|\/+$/g, ""),
     pathStyle: !!c.pathStyle,
+    ...(c.shareAudio ? { shareAudio: true } : {}),
   };
 }
 

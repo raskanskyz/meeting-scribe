@@ -8,6 +8,7 @@ import { test } from "node:test";
 import ts from "typescript";
 import { modelEngine } from "../shared/types.ts";
 import * as recordingFolder from "./recordingFolder.ts";
+import { createSharing } from "./share/sharing.ts";
 
 const require = createRequire(import.meta.url);
 
@@ -51,6 +52,15 @@ function recordingApp(t, model) {
     } },
     "../shared/types": { modelEngine },
     "./recordingFolder": recordingFolder,
+    // the real sharing logic with no library store: these recordings stay Local
+    "./share/ipc": {
+      isSharingMode: (v) => ["local", "shared", "both"].includes(v),
+      registerShareIpc: (_win, env) => createSharing({
+        loadSettings: env.loadSettings, saveSettings: env.saveSettings,
+        libraryStore: async () => null, mirrorsDir: path.join(root, "library"),
+        trash: async () => {}, appVersion: "test", changed: () => {},
+      }),
+    },
   };
   const module = { exports: {} };
   const source = fs.readFileSync(new URL("./ipc.ts", import.meta.url), "utf8");

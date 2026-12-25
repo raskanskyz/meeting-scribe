@@ -1,0 +1,418 @@
+// Intent: share-library (spec.md section 8, task goal). A meeting is Local, Both
+// or Shared; publishing writes a digest, the meeting folder and a change marker,
+// each named by its writer; audio only when the store's switch is on, never
+// screen video or voiceprints; Unshare removes the writer's objects; another
+// Mac's mirror shows and drops the meeting by polling; a Local recording and
+// Offline mode send nothing. Everything runs against a real S3-compatible
+// server whose requests a proxy counts from outside the code under test.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+import { s3Store } from "../store/s3Store.ts";
+import { startS3Server } from "../store/s3TestServer.mjs";
+import { createSharing } from "./sharing.ts";
+import { createMirror } from "./mirror.ts";
+import { stemFor } from "./layout.ts";
+
+let server;
+before(async () => (server = await startS3Server()));
+after(async () => server?.stop());
+
+let n = 0;
+const storeAt = (prefix) =>
+  s3Store({
+    endpoint: server.endpoint,
+    region: server.region,
+    bucket: server.bucket,
+    prefix,
+    pathStyle: true,
+    accessKeyId: server.accessKeyId,
+    secretAccessKey: server.secretAccessKey,
+  });
+const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "share-"));
+
+const EMBEDDING = [0.8123456, -0.1234567, 0.5550123, 0.0420042]; // a voiceprint: must never be uploaded
+const SEGMENTS = [
+  { start: 0, end: 12.4, text: "בוקר טוב לכולם, נתחיל בסטטוס של הגרסה החדשה.", speaker: "Dana Levi", cluster: "S0" },
+  { start: 12.4, end: 31, text: "The migration finished on Tuesday; two services still read the old table.", speaker: "Omer Katz", cluster: "S1" },
+  { start: 31, end: 44.2, text: "Then let's freeze deploys until Thursday and re-check.", speaker: "Dana Levi", cluster: "S0" },
+];
+const SUMMARY = {
+  executiveSummary: "The team reviewed the migration and agreed to freeze deploys until Thursday.",
+  actionItems: [{ owner: "Omer Katz", text: "Move the two remaining services to the new table" }],
+  keyDecisions: ["Freeze deploys until Thursday"],
+  openQuestions: ["Who owns the rollback runbook?"],
+  model: "sonnet",
+  generatedAt: "2026-12-24T09:30:00.000Z",
+};
+
+/** a finished recording folder: audio, screen video, voiceprints, transcript, summary */
+function recording(root, id = "2026-12-24T08-00-12", over = {}) {
+  const dir = path.join(root, id);
+  fs.mkdirSync(dir, { recursive: true });
+  const meta = {
+    id,
+    title: "Weekly sync",
+    createdAt: "2026-12-24T08:00:12.000Z",
+    durationSec: 2820,
+    tracks: ["mic", "system"],
+    hasTranscript: true,
+    speakers: ["Dana Levi", "Omer Katz"],
+    attendees: 2,
+    invitees: ["Dana Levi", "Omer Katz", "Noa Bar"],
+    diarization: "ok",
+    device: "Pixel 8",
+    ...over,
+  };
+  fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify(meta));
+  fs.writeFileSync(path.join(dir, "transcript.json"), JSON.stringify(SEGMENTS));
+  fs.writeFileSync(path.join(dir, "transcript.md"), "# Weekly sync\n");
+  fs.writeFileSync(path.join(dir, "summary.json"), JSON.stringify(SUMMARY));
+  fs.writeFileSync(
+    path.join(dir, "speakers.json"),
+    JSON.stringify([
+      { cluster: "S0", name: "Dana Levi", matched: true, embedding: EMBEDDING },
+      { cluster: "S1", name: "Omer Katz", matched: false, embedding: EMBEDDING.map((v) => -v) },
+    ]),
+  );
+  fs.writeFileSync(path.join(dir, "mic.webm"), Buffer.from("MICAUDIO-opus-bytes"));
+  fs.writeFileSync(path.join(dir, "system.webm"), Buffer.from("SYSAUDIO-opus-bytes"));
+  fs.writeFileSync(path.join(dir, "screen.webm"), Buffer.from("SCREENVIDEO-bytes"));
+  return dir;
+}
+
+/** one Mac: its own settings, recordings folder, mirror folder and Trash */
+function mac(prefix, { name, shareAudio = false, offline = false } = {}) {
+  const home = scratch();
+  const trashed = [];
+  let settings = {
+    offlineMode: offline,
+    stores: [{ id: "s-lib", name: "Team", kind: "s3", endpoint: server.endpoint, region: server.region, bucket: server.bucket, prefix, pathStyle: true, shareAudio }],
+    libraryStore: "s-lib",
+    memberId: "",
+    memberName: name,
+    ownerName: name,
+    defaultSharing: "local",
+    recordingsDir: path.join(home, "recordings"),
+  };
+  fs.mkdirSync(settings.recordingsDir);
+  const store = storeAt(prefix);
+  // Offline mode is read on each call, as the registry's guard does
+  const guarded = new Proxy(store, {
+    get: (t, k) => (typeof t[k] === "function" ? (...a) => (settings.offlineMode ? Promise.reject(new Error("offline")) : t[k](...a)) : t[k]),
+  });
+  let changes = 0;
+  const sharing = createSharing({
+    loadSettings: () => settings,
+    saveSettings: async (patch) => void (settings = { ...settings, ...patch }),
+    libraryStore: async () => (settings.stores.find((c) => c.id === settings.libraryStore) ? guarded : null),
+    mirrorsDir: path.join(home, "library"),
+    trash: async (dir) => {
+      trashed.push(dir);
+      fs.rmSync(dir, { recursive: true });
+    },
+    appVersion: "test",
+    changed: () => changes++,
+    republishDelayMs: 40,
+  });
+  return {
+    sharing,
+    store,
+    trashed,
+    get settings() {
+      return settings;
+    },
+    set: (patch) => (settings = { ...settings, ...patch }),
+    changes: () => changes,
+    recordings: settings.recordingsDir,
+  };
+}
+
+const keys = async (store, prefix = "") => {
+  const out = [];
+  for await (const e of store.list(prefix)) out.push(e.key);
+  return out;
+};
+const text = async (store, key) => new TextDecoder().decode(await store.get(key));
+const prefix = () => `share-${++n}`;
+const writes = () => server.requests.filter((r) => /^(PUT|DELETE) /.test(r));
+
+test("publishing writes a digest, the meeting folder and a marker, all named by writer, and never voiceprints or screen video", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const dir = recording(a.recordings);
+  const { state } = await a.sharing.set("2026-12-24T08-00-12", "both");
+  assert.equal(state.mode, "both");
+
+  const w = a.settings.memberId;
+  assert.match(w, /^m-[0-9a-f]{6}$/);
+  const stem = stemFor({ id: "2026-12-24T08-00-12", title: "Weekly sync", createdAt: "2026-12-24T08:00:12.000Z" });
+  assert.match(stem, /^2026-12-24_0800_weekly-sync_[0-9a-f]{8}$/);
+  const all = await keys(a.store);
+  const folder = `library/meetings/2026/12/${stem}.${w}/`;
+  assert.deepEqual(
+    all.filter((k) => !k.includes("/changes/")),
+    [
+      `library/README.md`,
+      `library/digests/2026/12/${stem}.${w}.md`,
+      `${folder}meta.json`,
+      `${folder}speakers.json`,
+      `${folder}summary.json`,
+      `${folder}transcript.json`,
+      `${folder}transcript.md`,
+      `library/members/${w}.json`,
+    ].sort(),
+  );
+  const markers = all.filter((k) => k.includes("/changes/"));
+  assert.equal(markers.length, 1);
+  assert.match(markers[0], new RegExp(`^library/changes/\\d{4}-\\d{2}-\\d{2}/\\d{8}T\\d{9}Z\\.${w}\\.2026-12-24T08-00-12\\.json$`));
+  assert.deepEqual(JSON.parse(await text(a.store, markers[0])), { op: "publish", stem, writer: w, rev: 1, at: JSON.parse(await text(a.store, markers[0])).at });
+
+  // no voiceprint value and no screen or audio bytes in any uploaded object
+  for (const k of all) {
+    const body = await text(a.store, k);
+    for (const v of EMBEDDING) assert.ok(!body.includes(String(v)), `${k} carries a voiceprint value`);
+    assert.ok(!body.includes("embedding"), `${k} has an embedding field`);
+    assert.ok(!body.includes("SCREENVIDEO") && !body.includes("AUDIO-opus"), `${k} carries media`);
+  }
+  // invitees and the phone's device name stay on the Mac
+  const meta = JSON.parse(await text(a.store, `${folder}meta.json`));
+  assert.equal(meta.invitees, undefined);
+  assert.equal(meta.device, undefined);
+  assert.equal(meta.recordedBy, "Dana Levi");
+  assert.deepEqual(JSON.parse(await text(a.store, `${folder}speakers.json`)), [
+    { cluster: "S0", name: "Dana Levi", matched: true, talkSec: 25.6 },
+    { cluster: "S1", name: "Omer Katz", matched: false, talkSec: 18.6 },
+  ]);
+
+  const digest = await text(a.store, `library/digests/2026/12/${stem}.${w}.md`);
+  assert.match(digest, /^---\nformat: 1\nmeeting: "cap:2026-12-24T08-00-12"\ntitle: "Weekly sync"\ndate: 2026-12-24\nstart: 2026-12-24T08:00:12Z\nduration_min: 47\n/);
+  assert.match(digest, /people: \["Dana Levi", "Omer Katz"\]\nrecorded_by: "Dana Levi"\nwriter: m-[0-9a-f]{6}\nsource: mac\nfolder: \.\.\/\.\.\/\.\.\/meetings\/2026\/12\//);
+  assert.match(digest, /rev: 1\n---\n# Weekly sync, 2026-12-24\n\n## Summary\nThe team reviewed the migration/);
+  assert.match(digest, /## Decisions\n- Freeze deploys until Thursday/);
+  assert.match(digest, /## Action items\n- Omer Katz: Move the two remaining services/);
+  assert.match(await text(a.store, "library/README.md"), /List `digests\/` first/);
+
+  // Both keeps the local folder; the meeting now records where it went
+  const local = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
+  assert.equal(local.sharing, "both");
+  assert.equal(local.publishedRev, 1);
+  assert.equal(local.sharedTo, "s-lib");
+  assert.deepEqual(a.trashed, []);
+});
+
+test("audio is published only while the store's Also share audio switch is on, and is dropped when it goes off", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi", shareAudio: true });
+  recording(a.recordings);
+  await a.sharing.set("2026-12-24T08-00-12", "both");
+  const withAudio = (await keys(a.store)).filter((k) => /\.webm$/.test(k));
+  assert.deepEqual(withAudio.map((k) => path.basename(k)), ["mic.webm", "system.webm"]);
+  assert.equal(await text(a.store, withAudio[0]), "MICAUDIO-opus-bytes");
+
+  a.set({ stores: a.settings.stores.map((c) => ({ ...c, shareAudio: false })) });
+  a.sharing.edited("2026-12-24T08-00-12");
+  await new Promise((r) => setTimeout(r, 400));
+  assert.deepEqual((await keys(a.store)).filter((k) => /\.webm$/.test(k)), []);
+  const digest = (await keys(a.store)).find((k) => k.includes("/digests/"));
+  assert.match(await text(a.store, digest), /rev: 2\n/);
+});
+
+test("an edit by the recorder publishes again with a higher revision under the same names", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const dir = recording(a.recordings);
+  await a.sharing.set("2026-12-24T08-00-12", "both");
+  const before = (await keys(a.store)).filter((k) => !k.includes("/changes/"));
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
+  fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ ...meta, title: "Weekly sync (renamed)" }));
+  a.sharing.edited("2026-12-24T08-00-12");
+  await new Promise((r) => setTimeout(r, 400));
+  const after = (await keys(a.store)).filter((k) => !k.includes("/changes/"));
+  assert.deepEqual(after, before, "a rename must not create new objects");
+  const digest = await text(a.store, after.find((k) => k.includes("/digests/")));
+  assert.match(digest, /title: "Weekly sync \(renamed\)"/);
+  assert.match(digest, /rev: 2\n/);
+  assert.equal((await keys(a.store)).filter((k) => k.includes("/changes/")).length, 2);
+});
+
+test("a second Mac's mirror shows the meeting with its recorder's name, and Unshare removes it again", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const b = mac(p, { name: "Omer Katz" });
+  b.set({ memberId: "m-bbbbbb" });
+  recording(a.recordings);
+  assert.deepEqual(await b.sharing.listShared([]), []);
+  await b.sharing.poll(); // first poll: a full listing of an empty library
+  assert.deepEqual(await b.sharing.listShared([]), []);
+
+  await a.sharing.set("2026-12-24T08-00-12", "both");
+  assert.equal(await b.sharing.poll(), true);
+  const [row] = await b.sharing.listShared([]);
+  assert.equal(row.title, "Weekly sync");
+  assert.equal(row.sharedFrom.name, "Dana Levi");
+  assert.equal(row.sharedFrom.own, false);
+  assert.match(row.id, /^shared:2026-12-24_0800_weekly-sync_[0-9a-f]{8}\.m-[0-9a-f]{6}$/);
+  assert.ok(b.sharing.dirFor(row.id) && fs.existsSync(path.join(b.sharing.dirFor(row.id), "transcript.json")));
+  assert.equal(b.sharing.canEditText(row.id), false);
+  const st = await b.sharing.state(row.id);
+  assert.equal(st.own, false);
+  assert.equal(st.canShare, false);
+  assert.match(st.reason, /Shared by Dana Levi/);
+  await assert.rejects(b.sharing.set(row.id, "local"), /Only the person who recorded/);
+
+  await a.sharing.set("2026-12-24T08-00-12", "local");
+  assert.deepEqual(
+    (await keys(a.store)).filter((k) => !k.includes("/changes/") && !k.includes("/members/") && !k.endsWith("README.md")),
+    [],
+  );
+  const markers = (await keys(a.store)).filter((k) => k.includes("/changes/"));
+  assert.deepEqual(
+    await Promise.all(markers.map(async (k) => JSON.parse(await text(a.store, k)).op)),
+    ["publish", "retract"],
+  );
+  assert.equal(await b.sharing.poll(), true);
+  assert.deepEqual(await b.sharing.listShared([]), []);
+  assert.equal(fs.existsSync(path.join(b.settings.recordingsDir, "..", "library", "s-lib", "library", "meetings", "2026", "12")) && fs.readdirSync(path.join(b.settings.recordingsDir, "..", "library", "s-lib", "library", "meetings", "2026", "12")).length, 0);
+  const local = JSON.parse(fs.readFileSync(path.join(a.recordings, "2026-12-24T08-00-12", "meta.json"), "utf8"));
+  assert.equal(local.sharing, "local");
+  assert.equal(local.publishedAt, undefined);
+  assert.equal(local.sharedStem, undefined);
+});
+
+test("a Mac that has not polled for days finds meetings and retractions by a full listing", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  recording(a.recordings);
+  await a.sharing.set("2026-12-24T08-00-12", "both");
+  // a reader whose clock is three days later sees no marker in today's or yesterday's folder
+  const store = storeAt(p);
+  const late = createMirror({ root: scratch(), getStore: async () => store, now: () => new Date(Date.now() + 3 * 86400_000) });
+  assert.equal(await late.sync(), true, "an empty mirror lists the whole library");
+  assert.equal((await late.list("m-bbbbbb", "s-lib")).length, 1);
+  assert.equal(await late.sync(), false, "nothing changed since");
+  await a.sharing.set("2026-12-24T08-00-12", "local");
+  assert.equal(await late.sync({ full: true }), true, "a full listing drops what the library no longer has");
+  assert.deepEqual(await late.list("m-bbbbbb", "s-lib"), []);
+});
+
+test("Shared without a local copy trashes the local folder only after the publish was read back, and the meeting stays listed", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const dir = recording(a.recordings);
+  const res = await a.sharing.set("2026-12-24T08-00-12", "shared");
+  assert.deepEqual(a.trashed, [dir]);
+  assert.match(res.id, /^shared:/);
+  assert.equal(res.state.libraryOnly, true);
+  assert.equal(res.state.own, true);
+  const rows = await a.sharing.listShared([]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].sharedFrom.own, true);
+  assert.equal(a.sharing.canEditText(res.id), true);
+
+  // Both -> local copy again, then Unshare never deletes the only copy
+  const back = await a.sharing.set(res.id, "local");
+  assert.match(back.id, /^2026-12-24T08-00-12/);
+  assert.equal(back.state.mode, "local");
+  assert.ok(fs.existsSync(path.join(a.recordings, back.id, "transcript.json")));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(a.recordings, back.id, "meta.json"), "utf8")).sharing, "local");
+  assert.deepEqual(await a.sharing.listShared([]), []);
+});
+
+test("a failed publish leaves the local folder and the meeting Local", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const dir = recording(a.recordings);
+  const bad = createSharing({
+    loadSettings: () => a.settings,
+    saveSettings: async (patch) => a.set(patch),
+    libraryStore: async () => ({ ...a.store, put: async () => { throw new Error("The store did not answer."); }, head: a.store.head, get: a.store.get, list: a.store.list, delete: a.store.delete }),
+    mirrorsDir: scratch(),
+    trash: async (d) => a.trashed.push(d),
+    appVersion: "test",
+    changed() {},
+  });
+  await assert.rejects(bad.set("2026-12-24T08-00-12", "shared"), /did not answer/);
+  assert.deepEqual(a.trashed, []);
+  assert.ok(fs.existsSync(dir));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8")).sharing, undefined);
+});
+
+test("Save a local copy makes a normal local recording from someone's shared meeting, under a capture of its own", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  const b = mac(p, { name: "Omer Katz" });
+  recording(a.recordings);
+  await a.sharing.set("2026-12-24T08-00-12", "both");
+  await b.sharing.poll();
+  const [row] = await b.sharing.listShared([]);
+  const copy = await b.sharing.saveCopy(row.id);
+  assert.equal(copy.id, "2026-12-24T08-00-12");
+  assert.equal(copy.sharing, "local");
+  assert.equal(copy.copiedFrom.name, "Dana Levi");
+  assert.notEqual(copy.captureId, row.captureId);
+  const dir = path.join(b.recordings, copy.id);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "transcript.json"), "utf8")), SEGMENTS);
+  assert.ok(fs.existsSync(path.join(dir, "summary.json")));
+  // a second copy does not overwrite the first
+  assert.equal((await b.sharing.saveCopy(row.id)).id, "2026-12-24T08-00-12-copy2");
+  // listing hides nothing of Dana's, and Omer's own copy is a separate local meeting
+  assert.equal((await b.sharing.listShared([copy])).length, 1);
+});
+
+test("a Local recording sends no request, and neither does Offline mode, even with a default of Shared", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi", offline: true });
+  a.set({ defaultSharing: "shared" });
+  assert.equal(a.sharing.initialSharing(), "local", "Offline mode makes new recordings Local");
+  recording(a.recordings, "2026-12-24T08-00-12", { sharing: "shared" });
+  const seen = server.requests.length;
+  await a.sharing.autoPublish("2026-12-24T08-00-12");
+  assert.equal(await a.sharing.poll(), false);
+  const meta = JSON.parse(fs.readFileSync(path.join(a.recordings, "2026-12-24T08-00-12", "meta.json"), "utf8"));
+  assert.equal(meta.sharing, "local", "stays Local until changed by hand");
+  const st = await a.sharing.state("2026-12-24T08-00-12");
+  assert.equal(st.canShare, false);
+  assert.match(st.reason, /Offline mode is on/);
+  await assert.rejects(a.sharing.set("2026-12-24T08-00-12", "both"), /Offline mode is on/);
+  assert.equal(server.requests.length, seen, "no request reached the server");
+
+  // online, a Local recording still sends nothing: not on edit, not on a poll
+  a.set({ offlineMode: false });
+  recording(a.recordings, "2026-12-24T09-00-00", { title: "Local only" });
+  const before = writes().length;
+  a.sharing.edited("2026-12-24T09-00-00");
+  await a.sharing.autoPublish("2026-12-24T09-00-00");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(writes().length, before, "a Local recording makes no write");
+});
+
+test("with no library store the control says why and a new recording is Local", async () => {
+  const a = mac(prefix(), { name: "Dana Levi" });
+  a.set({ stores: [], libraryStore: "", defaultSharing: "both" });
+  recording(a.recordings);
+  assert.equal(a.sharing.initialSharing(), "local");
+  const st = await a.sharing.state("2026-12-24T08-00-12");
+  assert.equal(st.canShare, false);
+  assert.match(st.reason, /Connect a library store/);
+});
+
+test("a default of Both publishes a finished recording once, and a failed auto-publish leaves it Local with the reason", async () => {
+  const p = prefix();
+  const a = mac(p, { name: "Dana Levi" });
+  a.set({ defaultSharing: "both" });
+  assert.equal(a.sharing.initialSharing(), "both");
+  recording(a.recordings, "2026-12-24T08-00-12", { sharing: "both" });
+  await a.sharing.autoPublish("2026-12-24T08-00-12");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(a.recordings, "2026-12-24T08-00-12", "meta.json"), "utf8")).publishedRev, 1);
+
+  // a recording without a transcript cannot be published: it stays Local and says so
+  const dir = recording(a.recordings, "2026-12-24T10-00-00", { sharing: "both" });
+  fs.rmSync(path.join(dir, "transcript.json"));
+  await a.sharing.autoPublish("2026-12-24T10-00-00");
+  const meta = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
+  assert.equal(meta.sharing, "local");
+  assert.match(meta.shareError, /no transcript yet/);
+});

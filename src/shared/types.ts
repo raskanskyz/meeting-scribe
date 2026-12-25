@@ -16,6 +16,9 @@ export interface StoreConfig {
   prefix?: string;
   /** bucket in the URL path rather than the host name */
   pathStyle?: boolean;
+  /** the library store only: shared meetings also carry their audio. Off by
+   *  default; screen video and voiceprints are never shared either way. */
+  shareAudio?: boolean;
 }
 
 /** The two access keys of a store, as typed into the Connect a store form */
@@ -113,6 +116,24 @@ export interface Settings {
   memberId: string;
   /** the name other people see for this Mac's meetings in a shared library */
   memberName: string;
+  /** what a new recording is shared as; Offline mode and a missing library
+   *  store always make it Local */
+  defaultSharing: SharingMode;
+}
+
+/** Where a meeting lives: only on this Mac, in the shared library only (the
+ *  local folder goes to the Trash after a confirmed publish), or both. */
+export type SharingMode = "local" | "shared" | "both";
+
+/** Who recorded a meeting that was read from the shared library */
+export interface SharedOrigin {
+  /** the Mac that published it */
+  writer: string;
+  /** the name that Mac's owner chose to be shown under */
+  name: string;
+  /** published by this Mac, so it can be edited and unshared from here */
+  own: boolean;
+  rev: number;
 }
 
 /** How the call-audio track is captured. `loopback` taps the system audio
@@ -340,6 +361,48 @@ export interface RecordingMeta {
   /** ISO (UTC) time the meeting's audio began; createdAt equals it for
    *  ingested audio, so the list sorts by when the meeting happened */
   startedAt?: string;
+  /** absent = local */
+  sharing?: SharingMode;
+  /** id of the library store the meeting was published to */
+  sharedTo?: string;
+  /** the object name `<date>_<time>_<slug>_<key>` fixed at the first publish,
+   *  so a later rename edits the same objects instead of making new ones */
+  sharedStem?: string;
+  publishedAt?: string;
+  publishedRev?: number;
+  /** why the last publish did not happen; cleared by the next one that does */
+  shareError?: string;
+  /** set on rows read from the library, never written to a meeting folder */
+  sharedFrom?: SharedOrigin;
+  /** a local copy made from someone's shared meeting */
+  copiedFrom?: { writer: string; name: string; stem: string };
+}
+
+/** The result of changing how a meeting is shared */
+export interface ShareResult {
+  /** the meeting to show now; it changes when the local folder goes to the Trash or comes back */
+  id: string;
+  state: ShareState;
+}
+
+/** What the share control on a meeting page shows */
+export interface ShareState {
+  mode: SharingMode;
+  /** a person can pick Both or Shared now */
+  canShare: boolean;
+  /** why the control is disabled, when canShare is false and the meeting is local */
+  reason?: string;
+  /** the library store's Also share audio switch */
+  shareAudio: boolean;
+  publishedAt?: string;
+  publishedRev?: number;
+  error?: string;
+  /** the meeting exists only in the library (shared without a local copy) */
+  libraryOnly: boolean;
+  /** this Mac recorded it, so it may edit and unshare it */
+  own: boolean;
+  /** the name shown for the recorder of a meeting someone else shared */
+  recorder?: string;
 }
 
 /** What ingesting one outside audio file did, for the window to report. */

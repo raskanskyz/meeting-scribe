@@ -88,6 +88,8 @@ export default function SettingsSheet({
   const [audio, setAudio] = useState<AudioSetupStatus | null>(null);
   const [voices, setVoices] = useState<string[]>([]);
   const [stores, setStores] = useState<StoreState | null>(null);
+  const libraryConfig = stores?.stores.find((s) => s.id === stores.libraryStore);
+  const [memberName, setMemberName] = useState(settings.memberName);
   // the id being edited, "new" for a store being connected, null for neither
   const [editing, setEditing] = useState<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -697,6 +699,57 @@ export default function SettingsSheet({
                       ))}
                     </select>
                   </div>
+                  {stores.libraryStore && (
+                    <>
+                      <div className="field">
+                        <label htmlFor="set-member-name">Your name in the library</label>
+                        <input
+                          id="set-member-name"
+                          value={memberName}
+                          placeholder={settings.ownerName || "Your name"}
+                          onChange={(e) => setMemberName(e.target.value)}
+                          onBlur={() => memberName.trim() !== settings.memberName && save({ memberName: memberName.trim() })}
+                        />
+                        <p className="hint">The name other people see on the meetings you share.</p>
+                      </div>
+                      <div className="field">
+                        <label htmlFor="set-default-sharing">New recordings are</label>
+                        <select
+                          id="set-default-sharing"
+                          value={settings.defaultSharing}
+                          onChange={(e) => save({ defaultSharing: e.target.value as Settings["defaultSharing"] })}
+                        >
+                          <option value="local">Local - only on this Mac</option>
+                          <option value="both">Both - here and in the library</option>
+                          <option value="shared">Shared - in the library only</option>
+                        </select>
+                        <p className="hint">
+                          Applies to recordings made from now on, once they are transcribed. Offline mode and a
+                          missing library store always keep a recording Local, and you can change any meeting on
+                          its page. Choosing Both or Shared here shares every new recording without asking again.
+                        </p>
+                      </div>
+                      <div className="field">
+                        <label className="check">
+                          <Toggle
+                            on={!!libraryConfig?.shareAudio}
+                            onChange={async (on) => {
+                              if (libraryConfig) {
+                                const { hasKeys: _k, id, ...rest } = libraryConfig;
+                                setStores(await api.storeSave({ ...rest, id, shareAudio: on }));
+                              }
+                            }}
+                            label="Also share audio"
+                          />
+                          <span>Also share audio</span>
+                        </label>
+                        <p className="hint">
+                          Off: the library gets text only. On: the meeting's audio files go with the text of each
+                          meeting you share. Screen video and voiceprints are never shared.
+                        </p>
+                      </div>
+                    </>
+                  )}
                 </>
               )}
               {stores && editing === null && (

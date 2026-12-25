@@ -35,6 +35,8 @@ interface Props {
   onFollow: (on: boolean) => void;
   /** renames every diarization cluster shown in this lane */
   onRename: (clusters: string[], name: string) => void;
+  /** someone else's meeting: names show but cannot be changed */
+  readOnly?: boolean;
 }
 
 const covers = (s: TranscriptSegment, t: number) => s.start <= t && t < s.end;
@@ -51,6 +53,7 @@ export default function SpeakerTimeline({
   follow,
   onFollow,
   onRename,
+  readOnly,
 }: Props) {
   const [edit, setEdit] = useState<{ lane: string; value: string } | null>(
     null,
@@ -222,7 +225,7 @@ export default function SpeakerTimeline({
                     }}
                     onBlur={() => setEdit(null)}
                   />
-                ) : clusters.length ? (
+                ) : clusters.length && !readOnly ? (
                   <button
                     className={matched ? "tl-name" : "tl-name unnamed"}
                     title={

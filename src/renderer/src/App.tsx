@@ -279,6 +279,19 @@ export default function App() {
     [],
   );
 
+  // the shared library changed under the list (another Mac published or unshared)
+  useEffect(
+    () =>
+      api.onLibraryChanged(async () => {
+        const list = await refreshRecs();
+        // a meeting someone unshared while it was open is no longer there to read
+        setOpenId((cur) =>
+          cur && !list.some((r) => r.id === cur) ? (list[0]?.id ?? null) : cur,
+        );
+      }),
+    [refreshRecs],
+  );
+
   const refreshCalendar = useCallback(
     () => api.upcomingMeetings(24).then(setCalendar),
     [],
@@ -943,6 +956,10 @@ export default function App() {
             onSpeakersRenamed={refreshRecs}
             onTranscribe={() => transcribe(openRec.id)}
             find={find?.id === openRec.id ? find : undefined}
+            onSharingChanged={async (show) => {
+              await refreshRecs();
+              if (show) setOpenId(show);
+            }}
           />
         )}
       </main>

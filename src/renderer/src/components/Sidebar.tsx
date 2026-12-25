@@ -13,6 +13,7 @@ import {
   FileAudio,
   MoreHorizontal,
   Smartphone,
+  Users,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -324,6 +325,8 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
   };
 
   const showMenu = async (r: RecordingMeta) => {
+    // a meeting from the library has no recording folder to rename, transcribe or delete
+    if (r.sharedFrom) return;
     const action = await api.recordingMenu({
       canTranscribe: !isBusy(r.id) && !r.audioDeletedAt,
       hasTranscript: !!r.hasTranscript,
@@ -883,6 +886,20 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                   )}
                   <small className="mrow-meta">
                     {rowTime(start)} · {minutes(r.durationSec)}
+                    {r.sharedFrom && (
+                      <span
+                        className="mrow-src"
+                        title={
+                          r.sharedFrom.own
+                            ? "Shared by you, in the library only"
+                            : `Shared by ${r.sharedFrom.name}`
+                        }
+                      >
+                        {" · "}
+                        <Users size={11} aria-hidden="true" />{" "}
+                        <bdi>{r.sharedFrom.own ? "Shared" : r.sharedFrom.name}</bdi>
+                      </span>
+                    )}
                     {r.source === "phone" && (
                       <span className="mrow-src" title="Recorded on a phone">
                         {" · "}
@@ -995,6 +1012,7 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                       )}
                     </span>
                   )}
+                  {!r.sharedFrom && (
                   <button
                     className="icon mrow-more"
                     title="Actions"
@@ -1006,6 +1024,7 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                   >
                     <MoreHorizontal size={15} aria-hidden="true" />
                   </button>
+                  )}
                 </div>
               </div>
             );

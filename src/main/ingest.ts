@@ -6,6 +6,7 @@ import type {
   CalendarEvent,
   IngestSource,
   RecordingMeta,
+  SharingMode,
 } from "../shared/types";
 
 /**
@@ -38,6 +39,8 @@ export interface IngestDeps {
   eventsAt: (at: Date) => Promise<CalendarEvent[]>;
   /** called once the folder is complete, as rec:finish does after Stop */
   transcribe: (id: string) => void;
+  /** how a new recording starts out when it is not Local (the person's default, Offline mode considered) */
+  initialSharing?: () => SharingMode;
 }
 
 export interface Ingested {
@@ -194,6 +197,7 @@ async function ingestOne(
     id = await claimFolder(dir, startedAt);
     const recDir = path.join(dir, id);
     await fsp.rename(path.join(stage, "mic.webm"), path.join(recDir, "mic.webm"));
+    const sharing = deps.initialSharing?.();
     const meta: RecordingMeta = {
       id,
       title: req.title?.trim() || event?.title || defaultTitle(req, startedAt),
@@ -206,6 +210,7 @@ async function ingestOne(
       ...(req.device ? { device: req.device } : {}),
       captureId,
       startedAt: startedAt.toISOString(),
+      ...(sharing && sharing !== "local" ? { sharing } : {}),
     };
     await fsp.writeFile(
       path.join(recDir, "meta.json"),

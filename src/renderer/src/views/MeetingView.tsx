@@ -24,6 +24,7 @@ import MeetingPlayer, {
 } from "../components/MeetingPlayer";
 import SpeakerTimeline, { type Lane } from "../components/SpeakerTimeline";
 import Transcript from "../components/Transcript";
+import ShareControl from "../components/ShareControl";
 import type { FoundLine } from "../components/Sidebar";
 import type { AiJobType, AiNotice } from "../aiJobs";
 import { lineMarks, phrasePattern, searchText } from "../../../shared/search";
@@ -70,6 +71,8 @@ interface Props {
   onTranscribe: () => void;
   /** the line a search result was opened at; `n` changes with each opening */
   find?: FoundLine & { n: number };
+  /** the saved meetings changed (published, unshared); `show` is the meeting to open instead of this one */
+  onSharingChanged: (show?: string) => void;
 }
 
 /** what the running step is busy with, when the transcriber says */
@@ -101,6 +104,7 @@ export default function MeetingView({
   onSpeakersRenamed,
   onTranscribe,
   find,
+  onSharingChanged,
 }: Props) {
   const [segs, setSegs] = useState<TranscriptSegment[] | null>(null);
   const [speakers, setSpeakers] = useState<SpeakerInfo[]>([]);
@@ -115,6 +119,23 @@ export default function MeetingView({
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const steps = processingSteps(progress, run, plan);
+  // a meeting read from the library: its recorder may edit text; steps that need the recording stay local
+  const fromLibrary = !!rec.sharedFrom;
+  const canEditText = !rec.sharedFrom || rec.sharedFrom.own;
+  const [copying, setCopying] = useState(false);
+  const [copyError, setCopyError] = useState("");
+  const saveCopy = async () => {
+    setCopying(true);
+    setCopyError("");
+    try {
+      const copy = await api.saveLibraryCopy(rec.id);
+      onSharingChanged(copy.id);
+    } catch (e) {
+      setCopyError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCopying(false);
+    }
+  };
 
   useEffect(() => {
     let live = true;
@@ -359,6 +380,12 @@ export default function MeetingView({
         <article className="col">
           <p className="eyebrow">
             {meetingWhen(rec)}
+            {rec.sharedFrom && !rec.sharedFrom.own && (
+              <>
+                {" · shared by "}
+                <bdi>{rec.sharedFrom.name}</bdi>
+              </>
+            )}
           </p>
           {editTitle !== null ? (
             <input
@@ -376,14 +403,16 @@ export default function MeetingView({
           ) : (
             <h1 className="title" dir={textDir(rec.title)}>
               {rec.title}
-              <button
-                className="icon title-edit"
-                title="Rename meeting"
-                aria-label="Rename meeting"
-                onClick={() => setEditTitle(rec.title)}
-              >
-                <Pencil size={14} aria-hidden="true" />
-              </button>
+              {canEditText && (
+                <button
+                  className="icon title-edit"
+                  title="Rename meeting"
+                  aria-label="Rename meeting"
+                  onClick={() => setEditTitle(rec.title)}
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                </button>
+              )}
             </h1>
           )}
 
@@ -410,6 +439,11 @@ export default function MeetingView({
           </p>
 
           <div className="tools">
+            {rec.sharedFrom && !rec.sharedFrom.own && (
+              <button className="primary" onClick={saveCopy} disabled={copying}>
+                {copying ? "Saving…" : "Save a local copy"}
+              </button>
+            )}
             {summary && !generating && (
               <button onClick={() => copySection("all", allSectionsText)}>
                 {copyLabel("all", "Copy summary")}
@@ -432,6 +466,17 @@ export default function MeetingView({
               </button>
             )}
           </div>
+
+          {copyError && <p className="warn-banner">{copyError}</p>}
+
+          {rec.sharedFrom && !rec.sharedFrom.own && (
+            <p className="share-note" role="status">
+              Shared by {rec.sharedFrom.name} through your team's library. You can read it here; only they can change it.
+            </p>
+          )}
+          {(!rec.sharedFrom || rec.sharedFrom.own) && (
+            <ShareControl rec={rec} onMoved={(id) => onSharingChanged(id)} onChanged={() => onSharingChanged()} />
+          )}
 
           {rec.audioDeletedAt && (
             <p className="hint">
@@ -491,7 +536,7 @@ export default function MeetingView({
                 No transcript yet - transcribe this recording to see who spoke
                 when, plus the full text.
               </p>
-              {!rec.audioDeletedAt && (
+              {!rec.audioDeletedAt && !fromLibrary && (
                 <button className="primary" onClick={onTranscribe}>
                   Transcribe
                 </button>
@@ -547,7 +592,7 @@ export default function MeetingView({
                             <Tick
                               done={Boolean(a.doneAt)}
                               label={a.text}
-                              onChange={(done) => onActionDone(i, a.text, done)}
+                              onChange={(done) => !fromLibrary && onActionDone(i, a.text, done)}
                             />
                             <span>
                               {a.owner && (
@@ -598,7 +643,7 @@ export default function MeetingView({
                       {summary.provider ?? "Claude Code"}
                     </span>
                   )}
-                  {hasText && ai?.available && (
+                  {hasText && ai?.available && !fromLibrary && (
                     <button onClick={onGenerate} disabled={!!job}>
                       {summary ? "Regenerate summary" : "Generate summary"}
                     </button>
@@ -733,6 +778,7 @@ export default function MeetingView({
                 <h2>Speakers</h2>
                 <span className="a-h-side">
                   {reid && <span className="hint">{reid}</span>}
+                  {!fromLibrary && (
                   <button
                     title="Re-run speaker naming with your current voiceprints and name; text edits stay"
                     disabled={reid === "Re-identifying…"}
@@ -740,6 +786,7 @@ export default function MeetingView({
                   >
                     Re-identify speakers
                   </button>
+                  )}
                 </span>
               </div>
               <SpeakerTimeline
@@ -752,6 +799,7 @@ export default function MeetingView({
                 follow={follow}
                 onFollow={setFollow}
                 onRename={renameSpeaker}
+                readOnly={!canEditText}
               />
               {rec.diarization && rec.diarization !== "ok" && (
                 <p className="hint">
@@ -775,7 +823,7 @@ export default function MeetingView({
                   </span>
                 )}
                 <span className="rule-side">
-                  {ai?.available && (
+                  {ai?.available && !fromLibrary && (
                     <button onClick={onLint} disabled={!!job}>
                       {linting ? "Polishing…" : `Polish with ${ai.name}`}
                     </button>
@@ -814,7 +862,7 @@ export default function MeetingView({
         </article>
       </div>
 
-      {!rec.audioDeletedAt && (
+      {!rec.audioDeletedAt && rec.tracks.length > 0 && (
         <MeetingPlayer
           recId={rec.id}
           tracks={rec.tracks}

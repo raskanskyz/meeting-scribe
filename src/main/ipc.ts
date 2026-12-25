@@ -39,6 +39,7 @@ import {
 } from "./recordingFolder";
 import { readSummary, saveSummary, setActionDone } from "./actionItems";
 import { searchTranscripts } from "./searchIndex";
+import { isSharingMode, registerShareIpc } from "./share/ipc";
 import { collectScreenContext, type ScreenContext } from "./screenContext";
 import {
   buildTranscriptMd,
@@ -102,6 +103,7 @@ const DEFAULT_SETTINGS: Settings = {
   awayStore: "",
   memberId: "",
   memberName: "",
+  defaultSharing: "local",
 };
 
 const settingsPath = () => path.join(app.getPath("userData"), "settings.json");
@@ -362,6 +364,17 @@ export async function restoreOutputDevice(): Promise<void> {
 }
 
 export function registerIpc(win: BrowserWindow): void {
+  const share = registerShareIpc(win, { loadSettings, saveSettings });
+
+  /** a meeting's folder: its recording folder or, for a shared meeting, its copy of the library's text */
+  const dirOf = (id: string): string => share.dirFor(id) ?? path.join(loadSettings().recordingsDir, "__missing__");
+  /** the steps that need the audio, and every step on someone else's meeting, stay with local recordings */
+  const localOnly = (id: string): void => {
+    if (id.startsWith("shared:")) throw new Error("This meeting is in the shared library. Save a local copy to change it.");
+  };
+  const textEdit = (id: string): void => {
+    if (!share.canEditText(id)) throw new Error("Only the person who recorded this meeting can change it.");
+  };
   const send = (channel: string, payload: unknown) => {
     if (win.isDestroyed()) return;
     // mirror transcription progress on the dock icon
@@ -421,6 +434,9 @@ export function registerIpc(win: BrowserWindow): void {
       /* reclaiming space must never fail a finished transcription */
     }
     send("transcribe:progress", { recordingId: id, phase: "done" });
+    // a recording that started as Both or Shared is published now that it is complete; the
+    // upload does not hold up "done", and the list refreshes itself when it finishes
+    void share.autoPublish(id).catch(() => {});
   }
 
   // shared by the Settings model list and the transcribe path's auto-download; always
@@ -589,6 +605,7 @@ export function registerIpc(win: BrowserWindow): void {
     normalize: normalizeAudio,
     eventsAt: fetchAt,
     transcribe: (id: string) => void runTranscription(id),
+    initialSharing: () => share.initialSharing(),
   });
 
   // a paired phone's recordings arrive over Wi-Fi and end in the same place
@@ -640,7 +657,9 @@ export function registerIpc(win: BrowserWindow): void {
   );
   ipcMain.handle("settings:set", async (_e, raw: Partial<Settings>) => {
     // stores and their roles change only through store:* so their keys stay in step
-    const { stores: _s, libraryStore: _l, awayStore: _a, ...patch } = raw;
+    // the writer id is made by the first publish and never typed in
+    const { stores: _s, libraryStore: _l, awayStore: _a, memberId: _m, ...patch } = raw;
+    if ("defaultSharing" in patch && !isSharingMode(patch.defaultSharing)) delete patch.defaultSharing;
     const next = await saveSettings(patch);
     if ("appearance" in patch)
       nativeTheme.themeSource = themeSource(next.appearance);
@@ -918,7 +937,8 @@ export function registerIpc(win: BrowserWindow): void {
       id: string,
       meta: Omit<RecordingMeta, "id" | "hasTranscript">,
     ): Promise<FinishResult> => {
-      const full: RecordingMeta = { ...meta, id, hasTranscript: false };
+      const initial = share.initialSharing();
+      const full: RecordingMeta = { ...meta, id, hasTranscript: false, ...(initial === "local" ? {} : { sharing: initial }) };
       const recDir = path.join(loadSettings().recordingsDir, id);
       try {
         await closeStreams(id);
@@ -977,12 +997,15 @@ export function registerIpc(win: BrowserWindow): void {
         /* not a recording folder */
       }
     }
+    // the library's meetings that have no local recording here
+    out.push(...(await share.listShared(out).catch(() => [])));
     return out.sort((a, b) =>
       (b.createdAt ?? "").localeCompare(a.createdAt ?? ""),
     );
   });
 
   ipcMain.handle("recordings:delete", async (_e, id: string) => {
+    localOnly(id);
     const dir = path.join(loadSettings().recordingsDir, id);
     try {
       await shell.trashItem(dir); // recoverable beats gone
@@ -992,17 +1015,18 @@ export function registerIpc(win: BrowserWindow): void {
   });
 
   ipcMain.handle("recordings:reveal", async (_e, id: string) => {
-    shell.showItemInFolder(
-      path.join(loadSettings().recordingsDir, id, "meta.json"),
-    );
+    shell.showItemInFolder(path.join(dirOf(id), "meta.json"));
   });
 
   ipcMain.handle("recordings:folder", (_e, id: string) =>
-    recordingFolder(loadSettings().recordingsDir, id),
+    id.startsWith("shared:")
+      ? share.dirFor(id)
+      : recordingFolder(loadSettings().recordingsDir, id),
   );
 
   ipcMain.handle("recordings:rename", async (_e, id: string, title: string) => {
-    const dir = path.join(loadSettings().recordingsDir, id);
+    textEdit(id);
+    const dir = dirOf(id);
     const meta = await readJson<RecordingMeta>(path.join(dir, "meta.json"));
     if (!meta) return null;
     meta.title = title;
@@ -1018,6 +1042,7 @@ export function registerIpc(win: BrowserWindow): void {
         path.join(dir, "transcript.md"),
         buildTranscriptMd(meta, segs),
       );
+    share.edited(id);
     return meta;
   });
 
@@ -1025,7 +1050,7 @@ export function registerIpc(win: BrowserWindow): void {
     "speakers:get",
     async (_e, id: string): Promise<SpeakerInfo[]> => {
       const list = await readJson<SpeakerRecord[]>(
-        path.join(loadSettings().recordingsDir, id, "speakers.json"),
+        path.join(dirOf(id), "speakers.json"),
       );
       return list ? sanitizeSpeakers(list) : [];
     },
@@ -1039,7 +1064,8 @@ export function registerIpc(win: BrowserWindow): void {
       cluster: string,
       rawName: string,
     ): Promise<SpeakerInfo[] | null> => {
-      const dir = path.join(loadSettings().recordingsDir, id);
+      textEdit(id);
+      const dir = dirOf(id);
       const list = await readJson<SpeakerRecord[]>(
         path.join(dir, "speakers.json"),
       );
@@ -1122,6 +1148,7 @@ export function registerIpc(win: BrowserWindow): void {
           await fsp.writeFile(metaPath, JSON.stringify(meta, null, 2));
         }
       }
+      share.edited(id);
       return sanitizeSpeakers(list);
     },
   );
@@ -1131,6 +1158,7 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "speakers:reidentify",
     async (_e, id: string): Promise<ReidentifyResult> => {
+      localOnly(id);
       const s = loadSettings();
       const dir = path.join(s.recordingsDir, id);
       const args = [
@@ -1170,10 +1198,7 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle("transcript:read", async (_e, id: string) => {
     try {
-      return await fsp.readFile(
-        path.join(loadSettings().recordingsDir, id, "transcript.md"),
-        "utf8",
-      );
+      return await fsp.readFile(path.join(dirOf(id), "transcript.md"), "utf8");
     } catch {
       return null;
     }
@@ -1183,7 +1208,7 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "transcript:markdown",
     async (_e, id: string): Promise<string | null> => {
-      const dir = path.join(loadSettings().recordingsDir, id);
+      const dir = dirOf(id);
       const [meta, segs, summary] = await Promise.all([
         readJson<RecordingMeta>(path.join(dir, "meta.json")),
         readJson<TranscriptSegment[]>(path.join(dir, "transcript.json")),
@@ -1198,7 +1223,7 @@ export function registerIpc(win: BrowserWindow): void {
     "transcript:segments",
     async (_e, id: string): Promise<TranscriptSegment[]> => {
       const segs = await readJson<TranscriptSegment[]>(
-        path.join(loadSettings().recordingsDir, id, "transcript.json"),
+        path.join(dirOf(id), "transcript.json"),
       );
       return segs ?? [];
     },
@@ -1241,17 +1266,18 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "transcript:lint",
     async (_e, id: string): Promise<LintResult> => {
+      localOnly(id);
       const dir = path.join(loadSettings().recordingsDir, id);
       const res = await lintAndSave(dir);
       if (!res.error) await pruneAudio(dir).catch(() => false);
+      if (!res.error) share.edited(id);
       return res;
     },
   );
 
   ipcMain.handle(
     "summary:get",
-    (_e, id: string): Promise<MeetingSummary | null> =>
-      readSummary(path.join(loadSettings().recordingsDir, id)),
+    (_e, id: string): Promise<MeetingSummary | null> => readSummary(dirOf(id)),
   );
 
   ipcMain.handle(
@@ -1263,17 +1289,22 @@ export function registerIpc(win: BrowserWindow): void {
       text: string,
       done: boolean,
     ): Promise<MeetingSummary | null> => {
+      localOnly(id);
       const dir = recordingFolder(loadSettings().recordingsDir, id);
-      return dir ? setActionDone(dir, index, text, done) : null;
+      const next = dir ? await setActionDone(dir, index, text, done) : null;
+      if (next) share.edited(id);
+      return next;
     },
   );
 
   ipcMain.handle(
     "summary:generate",
     async (_e, id: string): Promise<SummaryResult> => {
+      localOnly(id);
       const dir = path.join(loadSettings().recordingsDir, id);
       const res = await summarizeAndSave(dir);
       if (!res.error) await pruneAudio(dir).catch(() => false);
+      if (!res.error) share.edited(id);
       return res;
     },
   );
@@ -1285,10 +1316,7 @@ export function registerIpc(win: BrowserWindow): void {
         offline: () => loadSettings().offlineMode,
         llm: () => activeLlm(loadSettings()),
         meeting: async () => {
-          const dir =
-            typeof id === "string"
-              ? recordingFolder(loadSettings().recordingsDir, id)
-              : null;
+          const dir = typeof id === "string" ? share.dirFor(id) : null;
           if (!dir) return null;
           const [meta, segments] = await Promise.all([
             readJson<RecordingMeta>(path.join(dir, "meta.json")),
@@ -1305,9 +1333,10 @@ export function registerIpc(win: BrowserWindow): void {
       }),
   );
 
-  ipcMain.handle("transcribe:start", (_e, id: string, language?: string) =>
-    runTranscription(id, language),
-  );
+  ipcMain.handle("transcribe:start", (_e, id: string, language?: string) => {
+    localOnly(id);
+    return runTranscription(id, language);
+  });
 
   ipcMain.handle("models:downloaded", async (): Promise<string[]> => {
     try {

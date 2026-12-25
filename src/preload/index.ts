@@ -25,6 +25,9 @@ import type {
   StoreState,
   StoreTestResult,
   ReidentifyResult,
+  ShareResult,
+  ShareState,
+  SharingMode,
   SpeakerInfo,
   SummaryResult,
   SystemCaptureMode,
@@ -245,6 +248,25 @@ const api = {
     ipcRenderer.invoke("models:downloaded"),
   downloadModel: (repo: string): Promise<number> =>
     ipcRenderer.invoke("models:download", repo),
+  /** what the share control on a meeting page shows */
+  shareState: (id: string): Promise<ShareState> =>
+    ipcRenderer.invoke("share:state", id),
+  /** Local, Both or Shared; resolves to the meeting to show afterwards */
+  shareSet: (id: string, mode: SharingMode): Promise<ShareResult> =>
+    ipcRenderer.invoke("share:set", id, mode),
+  /** a local recording made from a meeting in the shared library */
+  saveLibraryCopy: (id: string): Promise<RecordingMeta> =>
+    ipcRenderer.invoke("library:saveCopy", id),
+  /** read the whole library now; resolves to why that failed, or null */
+  refreshLibrary: (): Promise<string | null> =>
+    ipcRenderer.invoke("library:refresh"),
+  libraryError: (): Promise<string | null> =>
+    ipcRenderer.invoke("library:error"),
+  onLibraryChanged: (cb: () => void): (() => void) => {
+    const fn = () => cb();
+    ipcRenderer.on("library:changed", fn);
+    return () => ipcRenderer.removeListener("library:changed", fn);
+  },
   onModelProgress: (cb: (p: DownloadProgress) => void): (() => void) => {
     const fn = (_e: unknown, p: DownloadProgress) => cb(p);
     ipcRenderer.on("models:progress", fn);
