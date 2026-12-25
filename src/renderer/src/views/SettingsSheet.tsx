@@ -358,9 +358,10 @@ export default function SettingsSheet({
                 </label>
                 <p className="hint">
                   This Mac transcribes each stretch of speech as it ends, so
-                  processing after you stop is about 3 minutes shorter for a
-                  30-minute call. It uses the GPU for about a tenth of the
-                  call and waits while the Mac is hot or in Low Power Mode. Off
+                  processing after you stop took 27 seconds instead of about
+                  3.5 minutes for a 30-minute call on an M3 Pro. The GPU is
+                  busy about 7% of the call, and it waits while the Mac is hot
+                  or in Low Power Mode. Off
                   means the Mac only records until you stop. Not used in
                   offline mode or with a CPU model. Applies to the next
                   recording.
