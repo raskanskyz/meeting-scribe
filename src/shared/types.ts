@@ -23,6 +23,9 @@ export interface StoreConfig {
 export interface StoreKeys {
   accessKeyId: string;
   secretAccessKey: string;
+  /** which address the saved keys were saved for; set by the store registry, never
+   *  by the window. Keys are used only while it matches the saved store. */
+  target?: string;
 }
 
 export type StoreRole = "library" | "away";

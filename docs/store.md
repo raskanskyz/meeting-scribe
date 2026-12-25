@@ -109,6 +109,13 @@ unlocked, so a lock found late appears then. Only a call that must use those key
   connection that uses a store's saved keys is cancelled, with a message, if the
   store was edited while they were being unlocked, so the old address is never
   paired with the new keys.
+- saved keys carry the address they were saved for (inside the encrypted
+  record). They are used only while that equals the saved store's address.
+  The keys file and `settings.json` are written one after the other, so while
+  the second write is pending, or if it fails, the store counts as unusable
+  (Test connection says the keys do not match the address yet) until it is
+  saved again; keeping the saved keys while changing the address moves them to
+  the new address when you save.
 
 A store folder or a Keychain you never use is never touched: the file is only
 read once a store is connected.

@@ -60,6 +60,7 @@ const s3Config = (over = {}) => ({
   pathStyle: true,
   ...over,
 });
+const without = ({ target: _t, ...rest }) => rest;
 const keys = () => ({ accessKeyId: server.accessKeyId, secretAccessKey: server.secretAccessKey });
 
 test("Offline mode refuses every call on a store opened before it was turned on, with zero requests", async () => {
@@ -138,7 +139,7 @@ test("the keys are never written to settings, and saving without keys keeps the 
   const written = JSON.stringify(t.settings());
   assert.ok(!written.includes(server.secretAccessKey) && !written.includes(server.accessKeyId));
   assert.equal(t.settings().stores[0].name, "Renamed");
-  assert.deepEqual(await t.vault.get(id), keys());
+  assert.deepEqual(without(await t.vault.get(id)), keys());
   assert.deepEqual((await t.registry.state()).stores[0].hasKeys, true);
 });
 
@@ -155,7 +156,7 @@ test("a bucket cannot be saved without keys, whether new or converted from a fol
 
   await t.registry.save({ ...s3Config(), id }, keys());
   assert.equal((await t.registry.state()).stores[0].kind, "s3");
-  assert.deepEqual(await t.vault.get(id), keys());
+  assert.deepEqual(without(await t.vault.get(id)), keys());
 });
 
 test("turning a bucket into a folder deletes its keys, and turning it back asks for keys again", async () => {
@@ -533,4 +534,75 @@ test("a Test connection that uses saved keys and waits for the Keychain is not s
 
   // unchanged while waiting: the same test goes through
   assert.deepEqual(await registry.test({ id, ...s3Config({ prefix: "probe-new" }) }), { ok: true });
+});
+
+// The keys file and settings.json are written one after the other. Until both
+// belong to the same saved store, a store with new keys and an old address (or
+// the reverse) must not be used: not while the settings write is pending, and
+// not if it fails.
+async function editedStore(settingsWrite) {
+  const t = setup();
+  const id = await t.registry.save(s3Config({ prefix: "rev-old" }), keys());
+  await t.registry.assign("library", id);
+  const registry = createRegistry({
+    loadSettings: t.settings,
+    saveSettings: async (patch) => {
+      await settingsWrite();
+      t.setSettings(patch);
+    },
+    vault: t.vault,
+  });
+  return { t, id, registry };
+}
+
+test("while a store's new settings are still being written, its new keys are not used with the old address", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  let written;
+  const inWrite = new Promise((r) => (written = r));
+  const { id, registry } = await editedStore(async () => (written(), await gate));
+  const sent = server.requests.length;
+  const saving = registry.save({ ...s3Config({ prefix: "rev-new" }), id }, keys());
+  await inWrite; // the keys are saved; settings.json still holds the old address
+
+  assert.equal(await registry.forRole("library"), null);
+  const res = await registry.test({ id, ...s3Config({ prefix: "rev-old" }) });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /saved keys do not match its saved address/);
+  assert.equal(server.requests.length, sent, "nothing was sent while the two disagreed");
+
+  release();
+  await saving;
+  const store = await registry.forRole("library");
+  await store.put("who", "after");
+  assert.match(server.requests.at(-1), /\/rev-new\/who$/);
+  assert.deepEqual(await registry.test({ id, ...s3Config({ prefix: "rev-new" }) }), { ok: true });
+});
+
+test("when the settings write of an edit fails, the store stays unusable until it is saved again", async () => {
+  let fail = true;
+  const { id, registry } = await editedStore(async () => {
+    if (fail) throw new Error("disk full");
+  });
+  const sent = server.requests.length;
+  await assert.rejects(registry.save({ ...s3Config({ prefix: "rev-new" }), id }, keys()), /disk full/);
+  assert.equal(await registry.forRole("library"), null);
+  const res = await registry.test({ id, ...s3Config({ prefix: "rev-old" }) });
+  assert.match(res.error, /saved keys do not match its saved address/);
+  assert.equal(server.requests.length, sent);
+
+  fail = false;
+  await registry.save({ ...s3Config({ prefix: "rev-new" }), id });
+  assert.ok(await registry.forRole("library"), "saving again makes the keys and the address one revision");
+});
+
+test("changing a bucket's address while keeping its saved keys moves the keys with it", async () => {
+  const t = setup();
+  const id = await t.registry.save(s3Config({ prefix: "keep-old" }), keys());
+  await t.registry.assign("library", id);
+  await t.registry.save({ ...s3Config({ prefix: "keep-new" }), id });
+  const store = await t.registry.forRole("library");
+  const sent = server.requests.length;
+  await store.put("who", "kept");
+  assert.match(server.requests[sent], /\/keep-new\/who$/);
 });

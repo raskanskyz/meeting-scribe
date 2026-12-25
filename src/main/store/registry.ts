@@ -155,6 +155,12 @@ function tidy(c: StoreConfig): StoreConfig {
   };
 }
 
+/** The address a store's keys are good for. Saved keys carry it, and are used
+ *  only while it equals the saved store's own, so keys and address that were
+ *  committed separately (a pending or failed settings write) never pair up. */
+const targetOf = (c: StoreConfig): string =>
+  JSON.stringify([c.kind, c.endpoint ?? "", c.region ?? "", c.bucket ?? "", c.prefix ?? "", !!c.pathStyle]);
+
 const newId = (): string => `s-${randomBytes(4).toString("hex")}`;
 
 export interface StoreRegistry {
@@ -200,6 +206,7 @@ export function createRegistry(env: {
         const now = env.loadSettings();
         const nowId = role === "library" ? now.libraryStore : now.awayStore;
         if (nowId !== id || JSON.stringify(now.stores.find((c) => c.id === id)) !== JSON.stringify(config)) continue;
+        if (config.kind === "s3" && keys?.target !== targetOf(config)) return null;
         try {
           return guard(build(config, keys));
         } catch {
@@ -228,8 +235,16 @@ export function createRegistry(env: {
         if (config.kind === "s3") {
           assertS3Target(config.endpoint ?? "", config.bucket ?? "", config.pathStyle);
           // keys are only ever reused from a store that was already a bucket
-          if (keys) await env.vault.set(id, keys);
+          const target = targetOf(config);
+          const was = s.stores.find((c) => c.id === id);
+          if (keys) await env.vault.set(id, { ...keys, target });
           else if (!(await env.vault.has(id))) throw new StoreError("failed", "Enter the access key ID and secret access key.");
+          else if (!was || was.kind !== "s3" || targetOf(was) !== target) {
+            // keeping the saved keys for a different address: they follow it
+            const kept = await env.vault.get(id);
+            if (!kept) throw new StoreError("failed", "The saved access keys could not be unlocked. Enter them again.");
+            await env.vault.set(id, { ...kept, target });
+          }
         } else {
           // a store switched to a folder has no use for the keys it had
           await env.vault.remove(id);
@@ -263,13 +278,19 @@ export function createRegistry(env: {
     async test(config, keys, role = "library") {
       if (offline()) return { ok: false, error: OFFLINE_MESSAGE };
       try {
-        const savedConfig = () => JSON.stringify(env.loadSettings().stores.find((c) => c.id === config.id) ?? null);
-        const before = savedConfig();
+        const saved = () => env.loadSettings().stores.find((c) => c.id === config.id);
+        const before = JSON.stringify(saved() ?? null);
         const useKeys = keys ?? (await env.vault.get(config.id));
-        // saved keys belong to the store as it is saved; if it was edited while
-        // they were being unlocked they are not paired with the form's older address
-        if (!keys && savedConfig() !== before)
-          return { ok: false, error: "This store was changed while its saved keys were being unlocked. Test it again." };
+        // saved keys belong to the store as it is saved: not to an older address
+        // from this form, and not to an address whose settings are still being
+        // written (or failed to be) after the keys already were
+        if (!keys) {
+          const now = saved();
+          if (JSON.stringify(now ?? null) !== before)
+            return { ok: false, error: "This store was changed while its saved keys were being unlocked. Test it again." };
+          if (useKeys && (!now || useKeys.target !== targetOf(now)))
+            return { ok: false, error: "This store's saved keys do not match its saved address yet. Save the store again, or enter the keys." };
+        }
         const store = guard(build(config, useKeys));
         return await probeStore(store, role);
       } catch (e) {
