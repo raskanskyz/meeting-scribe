@@ -58,8 +58,9 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   (`python/live.py`) transcribes each stretch of speech as it ends, writing it to
   `live.jsonl` in the recording folder, and the step after Stop reuses that text
   instead of transcribing the stretch again. Measured on an M3 Pro with a
-  30-minute, two-track call: the step after Stop took 27 s instead of about
-  3.5 minutes, the sidecar was transcribing 12% of the call and had the GPU busy
+  30-minute, two-track call: the transcribing step after Stop took 27 s instead
+  of about 3.5 minutes (speaker naming, polish and the summary still follow it
+  and are not affected), the sidecar was transcribing 12% of the call and had the GPU busy
   for 7% of it (132 s), used 80 s of processor time and at most 1.1 GB of memory.
   It waits while the Mac is hot or in Low Power Mode, never writes to the
   recording files, and is off in offline mode, for CPU-engine models and when Settings → Recording →

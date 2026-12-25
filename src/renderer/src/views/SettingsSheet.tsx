@@ -358,7 +358,7 @@ export default function SettingsSheet({
                 </label>
                 <p className="hint">
                   This Mac transcribes each stretch of speech as it ends, so
-                  processing after you stop took 27 seconds instead of about
+                  transcribing after you stop took 27 seconds instead of about
                   3.5 minutes for a 30-minute call on an M3 Pro. The GPU is
                   busy about 7% of the call, and it waits while the Mac is hot
                   or in Low Power Mode. Off
