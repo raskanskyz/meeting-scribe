@@ -32,6 +32,10 @@ cd meeting-scribe
 
 That's the whole install. The script installs the system dependencies, builds the app, puts **Meeting Scribe.app** in /Applications and launches it. The script is idempotent - if it fails partway (e.g. missing Xcode Command Line Tools or Homebrew), fix what its error message says and re-run it. The in-app setup wizard walks you through the rest: transcription model, meeting-audio capture, speaker recognition, summaries and calendar.
 
+## Phone
+
+An Android companion lives under [android/](android/README.md): it records on the phone and sends the audio, age-encrypted, to this Mac over your Wi-Fi (the Mac side is the Settings, Phone link). Transcription stays on the Mac. Install it from this folder with `./scripts/install-android.sh` (USB debugging on, no app store involved).
+
 ## What setup.sh installs
 
 | Dependency           | Why                                                                                                |

@@ -1,0 +1,94 @@
+# Meeting Scribe for Android
+
+A recorder and uploader. The phone only holds the raw audio; the Mac transcribes it.
+Nothing here transcribes, summarises or stores anything in a cloud store, and the app
+needs no app store: it installs over USB.
+
+- Kotlin and Jetpack Compose, minimum Android 10 (API 29), screens Record, Recordings and Pair in the Mac app's Paper look.
+- **Record** starts a microphone foreground service from the visible app (partial wake lock,
+  notification with the running time and Stop), so it keeps recording with the screen off.
+- Audio is 16 kHz mono Opus at 32 kbps in an Ogg file written by Android's own `MediaMuxer`
+  (`MUXER_OUTPUT_OGG`, why the minimum is Android 10). The muxer puts each packet on its own
+  page, so a recording killed by Android or a dead battery is still readable up to its last
+  second (see "The Ogg file"). One page per 20 ms packet adds about 28% to the 32 kbps payload,
+  roughly 18 MB an hour.
+- A call or another app taking the microphone is recorded as a gap, not as lost time.
+  A capture the app never closed is finished on the next launch.
+- After Stop the recording is encrypted to the Mac's age recipient with
+  [kage](https://github.com/android-password-store/kage) (version pinned in `app/build.gradle.kts`)
+  and sent straight to the Mac over HTTPS. The transport refuses any file that does not start with the age header.
+- One status line per recording: Waiting for your Mac, Sending to your Mac, On your Mac.
+  The phone deletes its audio when the Mac says ingested, and keeps it with the reason when it says rejected.
+- **Share file** hands `MeetingScribe_<start>.ogg` (start in UTC, `yyyyMMdd'T'HHmmss'Z'`) to the share sheet.
+  The Mac imports files with that name from its Downloads folder.
+
+## Install
+
+```bash
+./scripts/install-android.sh            # build, then install on the phone that adb sees
+./scripts/install-android.sh --build-only
+```
+
+The script downloads the Android command-line tools and the SDK packages it needs into
+`~/.local/share/meeting-scribe/android-sdk` (override with `MS_ANDROID_SDK`), with no administrator rights.
+It asks you to accept Android's SDK licences; `MS_ANDROID_ACCEPT=yes` accepts them up front.
+It needs a JDK 17 or newer, builds the debug app from the `android/` folder of the folder it runs in
+and installs it with adb. Turn on USB debugging on the phone first.
+
+## The phone link
+
+The Mac's Settings, Phone, Pair a phone shows a QR code (and the same text) of the form
+`msp1:<base64url JSON>`:
+
+| field | meaning |
+| --- | --- |
+| `v` | format version, `1` |
+| `name` | the Mac's display name |
+| `host` | the Mac's `.local` name |
+| `addrs` | addresses it last had |
+| `port` | the HTTPS port |
+| `fp` | SHA-256 of the Mac's self-signed certificate, hex |
+| `token` | a secret for this phone |
+| `device` | this phone's id |
+| `recipient` | the Mac's age X25519 public key (`age1...`) |
+
+The phone finds the Mac by trying `host`, then the address that worked last time and `addrs`,
+then every host of its own Wi-Fi /24 network. Nothing is advertised or browsed, so the Mac needs no Bonjour.
+Every request carries `Authorization: Bearer <token>` and is accepted only on a TLS connection whose
+certificate hashes to `fp`. The name in the certificate is not checked: the pin is the identity.
+
+| request | answer |
+| --- | --- |
+| `GET /v1/hello` | `200` when the token is known |
+| `PUT /v1/captures/<captureId>/audio.ogg.age` | `200` once stored |
+| `PUT /v1/captures/<captureId>/meta.json.age` | `200` with `{"status":"ingested"}` or `{"status":"rejected","reason":"..."}`; the Mac ingests when this arrives, so a cut-off upload ingests nothing |
+
+`401` or `403` means the Mac does not know this phone. Sending again is safe: the same `captureId`
+ingests once. The decrypted `meta.json` holds `captureId`, `deviceId`, `source` (`phone`), `startedAt`,
+`durationMs`, `sampleRate`, `channels`, `codec`, `container`, `gaps` and `appVersion`. It carries no
+title, place or account.
+
+Sends run through WorkManager: on Stop, when Wi-Fi comes up, on every app open, and with backoff
+while the Mac is away. On a build that targets Android 17 the app asks for `ACCESS_LOCAL_NETWORK` once, right after pairing.
+
+## The Ogg file
+
+The brief asked for proof that a killed recording stays readable, with a Kotlin Ogg writer as the
+fallback if the platform muxer failed. `RecorderPipelineTest` kills a recording process (SIGKILL, in a
+separate process of the debug build) 4 and 6 seconds in and decodes what is left with the platform's
+Opus decoder: the muxer's file decodes up to the kill, so no Kotlin writer is shipped. That was
+proven on an Android 14 (API 34) emulator; the same framework code runs on phones, but no physical
+phone was available. `OggScan` reads a file back (page by page, checking each CRC) to finish a
+capture the app never closed; its unit tests use real muxer files, one cut by a kill.
+
+## Tests
+
+```bash
+cd android
+./gradlew testDebugUnitTest                # JVM: Ogg writer, recorder, age, pairing, TLS pinning, sender
+./gradlew connectedDebugAndroidTest        # emulator or phone: MediaCodec pipeline, kill, service, screens, share
+node tools/phone-link-stub.mjs --out /tmp/captures   # stand-in Mac for trying the app by hand
+```
+
+`tools/phone-link-stub.mjs` stands in for the Mac's listener until it is installed; it decrypts with the
+Mac's own age library, so a capture it ingests also proves kage and age agree.
