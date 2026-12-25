@@ -263,7 +263,14 @@ export function createRegistry(env: {
     async test(config, keys, role = "library") {
       if (offline()) return { ok: false, error: OFFLINE_MESSAGE };
       try {
-        const store = guard(build(config, keys ?? (await env.vault.get(config.id))));
+        const savedConfig = () => JSON.stringify(env.loadSettings().stores.find((c) => c.id === config.id) ?? null);
+        const before = savedConfig();
+        const useKeys = keys ?? (await env.vault.get(config.id));
+        // saved keys belong to the store as it is saved; if it was edited while
+        // they were being unlocked they are not paired with the form's older address
+        if (!keys && savedConfig() !== before)
+          return { ok: false, error: "This store was changed while its saved keys were being unlocked. Test it again." };
+        const store = guard(build(config, useKeys));
         return await probeStore(store, role);
       } catch (e) {
         return { ok: false, error: e instanceof Error ? e.message : String(e) };

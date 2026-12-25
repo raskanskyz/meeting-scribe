@@ -505,3 +505,32 @@ test("a store edited while its keys were being unlocked is never opened with the
   assert.equal(seen[0].keyStorage.checking, true);
   assert.equal(seen.at(-1).keyStorage.checking, false);
 });
+
+test("a Test connection that uses saved keys and waits for the Keychain is not sent to the old address after the store was edited", async () => {
+  const t = setup();
+  const id = await t.registry.save(s3Config({ prefix: "probe-old" }), keys());
+  let answer;
+  let entered;
+  const inDecrypt = new Promise((r) => (entered = r));
+  const hold = new Promise((r) => (answer = r));
+  const registry = createRegistry({
+    loadSettings: t.settings,
+    saveSettings: async (patch) => t.setSettings(patch),
+    vault: createVault(path.join(t.dir, "store-keys", "keys.json"), {
+      ...plainStorage,
+      decryptStringAsync: async (b) => (entered(), await hold, plainStorage.decryptStringAsync(b)),
+    }),
+  });
+  const sent = server.requests.length;
+  const testing = registry.test({ id, ...s3Config({ prefix: "probe-old" }) });
+  await inDecrypt;
+  await registry.save({ ...s3Config({ prefix: "probe-new" }), id }, { ...keys() });
+  answer();
+  const res = await testing;
+  assert.equal(res.ok, false);
+  assert.match(res.error, /changed while its saved keys were being unlocked/);
+  assert.equal(server.requests.length, sent, "nothing was sent to either address");
+
+  // unchanged while waiting: the same test goes through
+  assert.deepEqual(await registry.test({ id, ...s3Config({ prefix: "probe-new" }) }), { ok: true });
+});
