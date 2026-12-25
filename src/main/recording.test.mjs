@@ -42,6 +42,17 @@ function recordingApp(t, model, settings = {}) {
   }));
   const handlers = new Map();
   const hooks = new Map();
+  // The handlers write audio without waiting for the disk, so a test that
+  // reads a track back first has to see every stream they opened finish.
+  const streams = [];
+  const trackedFs = {
+    ...fs,
+    createWriteStream: (...args) => {
+      const ws = fs.createWriteStream(...args);
+      streams.push(ws);
+      return ws;
+    },
+  };
   const calls = [];
   const events = [];
   const captureStates = [];
@@ -99,6 +110,7 @@ function recordingApp(t, model, settings = {}) {
     "./standInIndex": standInIndex,
     // the real module: it only reads and writes the recording's folder
     "./notes": notes,
+    "node:fs": trackedFs,
   };
   const module = { exports: loadTs("./ipc.ts", mocks) };
   module.exports.registerIpc({
@@ -121,6 +133,8 @@ function recordingApp(t, model, settings = {}) {
       );
       return taken;
     },
+    written: () => Promise.all(streams.map((ws) => ws.writableFinished
+      ? null : new Promise((resolve) => ws.end(resolve)))),
     recordingsDir, calls, events, complete, captureStates, liveRuns, order,
   };
 }
@@ -147,6 +161,7 @@ for (const model of [
     // Finishing returns while inference is still pending; late chunks cannot
     // reopen or change the full recording the batch job is reading.
     await app.invoke("rec:append", id, "mic", LATE_CHUNK);
+    await app.written();
     assert.deepEqual(fs.readFileSync(path.join(app.recordingsDir, id, "mic.webm")), MIC_CHUNK);
     app.complete(0);
     await new Promise((resolve) => setImmediate(resolve));
