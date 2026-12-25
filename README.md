@@ -14,6 +14,8 @@ The screenshots below use made-up demo data.
 
 ![The Actions tab: the open action items of every meeting grouped by person, beside a meeting with two items ticked off](docs/screenshots/actions.png)
 
+![Asking about a meeting: the question under the summary, and an answer whose links name the speaker and time of each transcript line it cites](docs/screenshots/ask.png)
+
 ![Recording: the timer with the microphone, call audio and screen tracks](docs/screenshots/record.png)
 
 ![Settings: the Recording group of the grouped settings](docs/screenshots/settings.png)
@@ -208,9 +210,9 @@ Each recording is a folder in the recordings directory (Settings → Storage):
 
 Recording, transcription, and diarization run entirely on-device. Network is
 used only to download models from Hugging Face and, if enabled, to run AI
-polish/summaries through the CLI you picked (Claude Code or Codex) - and offline mode
-turns both off. Apart from those, nothing leaves your Mac unless you share
-through a store you connect (Settings → Shared library: an
+polish/summaries and answer questions through the CLI you picked (Claude Code or
+Codex) - and offline mode turns both off. Apart from those, nothing leaves your
+Mac unless you share through a store you connect (Settings → Shared library: an
 S3-compatible bucket, see [docs/store.md](docs/store.md)). Connecting a store
 shares nothing by itself: this version only tests the connection (**Test
 connection** writes, reads, lists and deletes one small test object), and
@@ -222,7 +224,7 @@ kept in a file only your macOS user can read.
 
 **Asking about a meeting** sends your question and that one meeting's transcript
 (speaker names, times and text, plus its title and date) to the CLI you picked -
-when you press Ask, never before, and never another meeting. Screenshots are not
+when you send the question, never before, and never another meeting. Screenshots are not
 sent with a question, also when screen context is on. The app keeps the question
 and the answer in memory only; the AI tool may keep its own history of what it
 was sent. In offline mode the field is disabled and nothing is sent.
