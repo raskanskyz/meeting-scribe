@@ -214,11 +214,17 @@ polish/summaries and answer questions through the CLI you picked (Claude Code or
 Codex) - and offline mode turns both off. Apart from those, nothing leaves your
 Mac unless you share through a store you connect (Settings → Shared library: an
 S3-compatible bucket, see [docs/store.md](docs/store.md)). Connecting a store
-shares nothing by itself: this version only tests the connection (**Test
-connection** writes, reads, lists and deletes one small test object), and
-sharing features that publish to it are not part of it yet. With no store
-connected nothing is ever sent there, and offline mode stops every store call
-too. The store's access keys are kept in a separate file that is encrypted with
+shares nothing by itself. Each meeting is **Local** (the default, unless you
+change the default in Settings), **Both** (kept here and published) or
+**Shared** (published, and the local folder moved to the Trash once the
+publish is confirmed); you choose per meeting on its page, and Offline-mode
+recordings stay Local until you change them by hand. Publishing sends the
+meeting's title, date, people, transcript, speaker names and summary, and the
+audio only if Settings → Shared library → *Also share audio* is on. Screen
+video and voiceprints never leave your Mac. Everyone connected to the same
+store can read what you share, and **Unshare** removes it but cannot recall
+text already read. With no store connected, or for Local meetings, nothing is
+sent there, and offline mode stops every store call too. The store's access keys are kept in a separate file that is encrypted with
 the macOS Keychain; if that is not possible Settings says so and the keys are
 kept in a file only your macOS user can read.
 

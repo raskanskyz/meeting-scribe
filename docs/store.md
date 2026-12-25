@@ -128,6 +128,35 @@ unlocked, so a lock found late appears then. Only a call that must use those key
 A Keychain you never use is never touched: the keys file is only read once a
 store is connected.
 
+## Sharing meetings
+
+Each meeting has `meta.sharing`: `local` (nothing is sent), `both` (published,
+local folder kept) or `shared` (published, local folder moved to the Trash after
+the publish is confirmed by reading back the digest and change marker). New
+recordings are Local unless the default in Settings is changed; Offline-mode
+recordings stay Local until changed by hand.
+
+Publishing writes, in this order, all named by the writer id so no object has
+two writers: the member file and `library/README.md` (if absent), the meeting
+files under `library/meetings/<yyyy>/<mm>/<stem>.<writer>/`, deletion of stale
+objects, the digest `library/digests/<yyyy>/<mm>/<stem>.<writer>.md`, and last
+an immutable change marker in `library/changes/<day>/`. Published files are
+built from an allow-list: `speakers.json` carries only cluster, name, matched
+and talk seconds (no embeddings), and screen video is never sent. Audio is sent
+as it is on disk (`mic.webm`, `system.webm`) only when the store's *Also share
+audio* switch is on. Edits by the recorder publish again after 30 seconds.
+
+**Unshare** deletes the writer's meeting objects and digest, then writes a
+retract marker. Text already read by someone or an agent cannot be recalled.
+
+Other people's meetings reach a mirror under the app's data folder (text only,
+no audio). A poll every 60 seconds lists today's and yesterday's `changes/`
+folders (two requests when nothing changed) and fetches what the markers name;
+a full listing runs once a day and on request. The sidebar lists shared meetings
+with the recorder's name; they open read-only except for the recorder, and
+*Save a local copy* makes an independent local recording. The polling only reads:
+Local meetings cause no write, and Offline mode makes no request at all.
+
 ## Offline mode
 
 With Offline mode on, every store call refuses before anything is sent: no
