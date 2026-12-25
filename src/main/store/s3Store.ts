@@ -48,7 +48,23 @@ const HINTS: Record<string, string> = {
   PermanentRedirect: "the endpoint or region does not match the bucket",
 };
 
+/** Signed requests and meeting text cross the network in the clear over http,
+ *  so only a server on this same Mac may use it. */
+export function assertSecureEndpoint(endpoint: string): void {
+  const base = /^https?:\/\//i.test(endpoint) ? endpoint : `https://${endpoint}`;
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    throw new StoreError("failed", `"${endpoint}" is not a valid endpoint address.`);
+  }
+  const onThisMac = url.hostname === "localhost" || url.hostname === "[::1]" || /^127(\.\d{1,3}){3}$/.test(url.hostname);
+  if (url.protocol !== "https:" && !onThisMac)
+    throw new StoreError("failed", "This endpoint must start with https://. Plain http:// is accepted only for a server on this Mac (localhost or 127.0.0.1).");
+}
+
 export function s3Store(cfg: S3Config): Store {
+  assertSecureEndpoint(cfg.endpoint);
   const base = /^https?:\/\//i.test(cfg.endpoint) ? cfg.endpoint : `https://${cfg.endpoint}`;
   const endpoint = new URL(base);
   const root = (cfg.prefix ?? "").split("/").filter(Boolean);

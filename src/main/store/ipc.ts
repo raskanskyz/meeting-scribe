@@ -17,7 +17,7 @@ export function registerStoreIpc(env: {
   registry = createRegistry({
     loadSettings: env.loadSettings,
     saveSettings: env.saveSettings,
-    vault: createVault(path.join(env.userDataDir, "store-keys.json"), safeStorage),
+    vault: createVault(path.join(env.userDataDir, "store-keys", "keys.json"), safeStorage),
   });
   const r = registry;
 
@@ -25,9 +25,7 @@ export function registerStoreIpc(env: {
   ipcMain.handle(
     "store:save",
     async (_e, config: Omit<StoreConfig, "id"> & { id?: string }, keys?: StoreKeys) => {
-      const id = await r.save(config, keys);
-      // the first store someone connects is the one they opened Shared library to set up
-      if (!env.loadSettings().libraryStore) await r.assign("library", id);
+      await r.save(config, keys);
       return r.state();
     },
   );
@@ -39,5 +37,5 @@ export function registerStoreIpc(env: {
     await r.assign(role, id);
     return r.state();
   });
-  ipcMain.handle("store:test", (_e, config: StoreConfig, keys?: StoreKeys) => r.test(config, keys));
+  ipcMain.handle("store:test", (_e, config: StoreConfig, keys?: StoreKeys, role?: StoreRole) => r.test(config, keys, role));
 }

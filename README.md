@@ -129,7 +129,7 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
 ```bash
 npm run dev          # hot-reload dev app
 npm run typecheck
-npm test             # main-process unit tests only (src/main/*.test.mjs, node --test)
+npm test             # main-process tests (src/main/**/*.test.mjs, node --test); the store tests also start a local S3-compatible server (rclone, downloaded once)
 npm run pack         # sidecars + electron-builder .app under dist.noindex/ (.noindex keeps build copies out of Spotlight)
 npm run install:app  # pack + reinstall to /Applications
 npm run package:share  # zip with DMG + INSTALL.txt for sharing with peers (unsigned, no notarization)
@@ -188,11 +188,16 @@ Each recording is a folder in the recordings directory (Settings → Storage):
 Recording, transcription, and diarization run entirely on-device. Network is
 used only to download models from Hugging Face and, if enabled, to run AI
 polish/summaries through the CLI you picked (Claude Code or Codex) - and offline mode
-turns both off. Nothing leaves your Mac unless you share through a store you
-connect (Settings → Shared library: a folder or an S3-compatible bucket, see
-[docs/store.md](docs/store.md)); with no store connected nothing is ever sent
-there, and offline mode stops every store call too. The store's access keys are
-kept in an encrypted file, not in the settings file.
+turns both off. Apart from those, nothing leaves your Mac unless you share
+through a store you connect (Settings → Shared library: a folder or an
+S3-compatible bucket, see [docs/store.md](docs/store.md)). Connecting a store
+shares nothing by itself: this version only tests the connection (**Test
+connection** writes, reads, lists and deletes one small test object), and
+sharing features that publish to it are not part of it yet. With no store
+connected nothing is ever sent there, and offline mode stops every store call
+too. The store's access keys are kept in a separate file that is encrypted with
+the macOS Keychain; if that is not possible Settings says so and the keys are
+kept in a file only your macOS user can read.
 
 **Screen context is the exception to "transcript only".** If you enable it, the
 screenshots (JPEG, up to 1280 px wide) and the text recognized in them are sent

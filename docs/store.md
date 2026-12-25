@@ -76,13 +76,20 @@ are **not** in `settings.json`; that file holds only the store's name, endpoint,
 region, bucket, folder, path-style switch and which store is the library and
 which the away-route store.
 
-The keys are kept in `store-keys.json` in the app's data folder, encrypted with
-Electron's `safeStorage` (the macOS Keychain). Meeting Scribe is not code-signed
-by Apple, so after reinstalling it macOS may refuse to give the Keychain key back.
-Then:
+The keys are kept in `store-keys/keys.json` in the app's data folder, a folder
+only your macOS user can enter, and the file is rewritten as mode 0600 each time.
+They are encrypted with Electron's `safeStorage` (the macOS Keychain). Meeting
+Scribe is not code-signed by Apple, so after reinstalling it macOS asks for the
+login keychain password before it hands the Keychain key to the new build (the
+check on a scratch app of this kind showed that dialog, with Allow, Always Allow
+and Deny). The app waits for the answer, so Settings can pause until it is
+given. Then:
 
-- if encryption works but the saved file cannot be decrypted, Settings says the
-  saved keys could not be unlocked and you enter them again;
+- if encryption works but the saved file cannot be decrypted (for example after
+  Deny), Settings says the saved keys could not be unlocked and you enter them
+  again; keys you enter are saved beside the unreadable ones, which are kept
+  rather than deleted, and disconnecting a store whose keys cannot be read does
+  not remove them from the file;
 - if encryption is not available or fails when saving, the keys are written to a
   file that only your macOS user can read, and Settings says so.
 
@@ -107,6 +114,10 @@ Keys use `/` between segments and are the same on both backends:
 - `list(prefix)` matches a raw string prefix (`p/a` finds `p/a` and `p/ab`),
   returns keys in ascending byte order and follows every page.
 
+A folder store never follows a symbolic link inside the folder: a key whose
+path passes through one is refused, so nothing outside the folder you chose is
+read or written.
+
 A folder store keeps each key as a file, so on a case-insensitive file system
 (the macOS default) keys that differ only in case are the same file. Meeting
 Scribe's own names are lower-case apart from the writer id, so this does not
@@ -121,15 +132,20 @@ HeadObject, PutObject and DeleteObject.
 
 | Field | Meaning |
 |---|---|
-| Endpoint | `https://host[:port]` of the S3 API |
+| Endpoint | `https://host[:port]` of the S3 API. Plain `http://` is accepted only for a server on this Mac (`localhost`, `127.0.0.1`, `::1`); any other endpoint must use https |
 | Region | the region the bucket lives in; `us-east-1` for servers that ignore it |
 | Bucket | the bucket name |
 | Access key ID, Secret access key | a key that may read, write, list and delete in the bucket |
 | Path-style | on: the bucket is in the path (`endpoint/bucket/key`); off: in the host (`bucket.endpoint/key`) |
 | Folder inside the bucket | optional; the store's root is this folder |
 
-Test connection checks `store.json`, then writes, reads back and deletes one
-`connection-test-…` object. It does not leave anything behind.
+Test connection checks `store.json` when the key may read it, then writes,
+reads back, lists and deletes one `connection-test-…` object inside the part of
+the store the connection is for: `library/` for the shared library, `inbox/` for
+the away route. That is why a team member's key, which reaches `library/` only,
+passes. The probe object is deleted whether or not the test succeeds; if it
+cannot be, the result says so and names the object. This is the only thing this
+version sends to a store.
 
 ## Tests
 

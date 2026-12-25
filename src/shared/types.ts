@@ -104,6 +104,10 @@ export interface Settings {
   libraryStore: string;
   /** id of the store a phone uses to reach this Mac when away ('' = none); may differ from libraryStore */
   awayStore: string;
+  /** this Mac's writer id in a shared library ('' until sharing creates one) */
+  memberId: string;
+  /** the name other people see for this Mac's meetings in a shared library */
+  memberName: string;
 }
 
 /** How the call-audio track is captured. `loopback` taps the system audio

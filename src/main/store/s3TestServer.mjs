@@ -37,11 +37,19 @@ async function rcloneBinary() {
   const zip = Buffer.from(await res.arrayBuffer());
   const got = createHash("sha256").update(zip).digest("hex");
   if (got !== sha256) throw new Error(`rclone download checksum mismatch: ${got}`);
-  const zipPath = path.join(dir, "rclone.zip");
-  fs.writeFileSync(zipPath, zip);
-  execFileSync("unzip", ["-o", "-j", zipPath, "*/rclone", "-d", dir]);
-  fs.rmSync(zipPath);
-  fs.chmodSync(bin, 0o755);
+  // The contract and registry tests run as separate processes and may both find
+  // the cache cold. Each unpacks into its own folder and publishes the verified
+  // binary with one rename, so the other never sees a partly written file.
+  const staging = fs.mkdtempSync(path.join(dir, "staging-"));
+  try {
+    const zipPath = path.join(staging, "rclone.zip");
+    fs.writeFileSync(zipPath, zip);
+    execFileSync("unzip", ["-o", "-j", zipPath, "*/rclone", "-d", staging]);
+    fs.chmodSync(path.join(staging, "rclone"), 0o755);
+    fs.renameSync(path.join(staging, "rclone"), bin);
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
   return bin;
 }
 

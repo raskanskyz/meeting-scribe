@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../api";
 import Toggle from "./Toggle";
 import type {
   StoreConfig,
   StoreKeys,
+  StoreRole,
   StoreState,
   StoreTestResult,
 } from "../../../shared/types";
@@ -15,6 +16,8 @@ interface Props {
   existing?: Existing;
   /** Offline mode is on: Test connection and everything that reaches a store is unavailable */
   offline: boolean;
+  /** the part of the store Test connection checks; the Shared library form uses "library" */
+  role?: StoreRole;
   /** the state after a save */
   onSaved: (state: StoreState) => void;
   onCancel?: () => void;
@@ -25,7 +28,7 @@ interface Props {
  * Settings, Shared library; later in Phone, Away route). The secret access key
  * is typed here and sent to the main process once; it never comes back.
  */
-export default function ConnectStoreForm({ existing, offline, onSaved, onCancel }: Props) {
+export default function ConnectStoreForm({ existing, offline, role = "library", onSaved, onCancel }: Props) {
   const [kind, setKind] = useState<StoreConfig["kind"]>(existing?.kind ?? "s3");
   const [name, setName] = useState(existing?.name ?? "");
   const [endpoint, setEndpoint] = useState(existing?.endpoint ?? "");
@@ -39,8 +42,23 @@ export default function ConnectStoreForm({ existing, offline, onSaved, onCancel 
   // an edited store keeps its saved keys unless the person types new ones
   const [replaceKeys, setReplaceKeys] = useState(!existing?.hasKeys);
   const [testing, setTesting] = useState(false);
-  const [result, setResult] = useState<StoreTestResult | null>(null);
+  // a result belongs to the exact inputs it tested; any edit makes it obsolete
+  const [tested, setTested] = useState<{ inputs: string; result: StoreTestResult } | null>(null);
   const [error, setError] = useState("");
+
+  const inputs = JSON.stringify([
+    kind,
+    endpoint,
+    region,
+    bucket,
+    prefix,
+    pathStyle,
+    folder,
+    replaceKeys ? [accessKeyId, secretAccessKey] : null,
+  ]);
+  const inputsNow = useRef(inputs);
+  inputsNow.current = inputs;
+  const result = tested?.inputs === inputs ? tested.result : null;
 
   const keys: StoreKeys | undefined =
     kind === "s3" && replaceKeys ? { accessKeyId: accessKeyId.trim(), secretAccessKey } : undefined;
@@ -65,9 +83,16 @@ export default function ConnectStoreForm({ existing, offline, onSaved, onCancel 
   });
 
   const test = async () => {
+    const sent = inputs;
     setTesting(true);
-    setResult(null);
-    setResult(await api.storeTest(config(), keys));
+    setTested(null);
+    let outcome: StoreTestResult;
+    try {
+      outcome = await api.storeTest(config(), keys, role);
+    } catch (e) {
+      outcome = { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+    if (inputsNow.current === sent) setTested({ inputs: sent, result: outcome });
     setTesting(false);
   };
 
@@ -136,6 +161,7 @@ export default function ConnectStoreForm({ existing, offline, onSaved, onCancel 
               spellCheck={false}
               onChange={(e) => setEndpoint(e.target.value)}
             />
+            <p className="hint">Use https://. Plain http:// works only for a server on this Mac.</p>
           </div>
           <div className="row" style={{ alignItems: "flex-start", gap: 16 }}>
             <div className="field">

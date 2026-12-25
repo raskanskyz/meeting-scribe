@@ -8,7 +8,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
-import { createRegistry, OFFLINE_MESSAGE } from "./registry.ts";
+import { createRegistry, OFFLINE_MESSAGE, probeStore } from "./registry.ts";
+import { folderStore } from "./folderStore.ts";
+import { StoreError } from "./types.ts";
 import { createVault } from "./secrets.ts";
 import { s3Store } from "./s3Store.ts";
 import { freePort, startS3Server } from "./s3TestServer.mjs";
@@ -23,13 +25,18 @@ const plainStorage = {
   decryptString: (b) => Buffer.from(b).reverse().toString("utf8"),
 };
 
-function setup(over = {}) {
+function setup(over = {}, { slowSave = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ms-registry-"));
   let settings = { offlineMode: false, stores: [], libraryStore: "", awayStore: "", ...over };
-  const vault = createVault(path.join(dir, "store-keys.json"), plainStorage);
+  const vault = createVault(path.join(dir, "store-keys", "keys.json"), plainStorage);
   const registry = createRegistry({
     loadSettings: () => settings,
-    saveSettings: async (patch) => void (settings = { ...settings, ...patch }),
+    saveSettings: async (patch) => {
+      // a settings file takes a moment to write; a change that starts before
+      // the previous one landed must not start from the old content
+      if (slowSave) await new Promise((r) => setTimeout(r, 15));
+      settings = { ...settings, ...patch };
+    },
     vault,
   });
   return { registry, vault, dir, settings: () => settings, setOffline: (v) => (settings = { ...settings, offlineMode: v }) };
@@ -141,7 +148,10 @@ test("Test connection writes, reads back and deletes one probe object and leaves
   const res = await t.registry.test({ id: "", ...s3Config({ prefix: "probe-ok" }) }, keys());
   assert.deepEqual(res, { ok: true });
   const mine = server.requests.slice(before).map((r) => r.split(" ")[0]);
-  assert.deepEqual(mine, ["GET", "PUT", "GET", "DELETE", "HEAD"]);
+  assert.deepEqual(mine, ["GET", "PUT", "GET", "GET", "DELETE", "HEAD"]);
+  const urls = server.requests.slice(before);
+  assert.match(urls[1], /^PUT \/[^/]+\/probe-ok\/library\/connection-test-[0-9a-f]{12}$/);
+  assert.match(urls[3], /^GET \/[^/]+\?list-type=2&prefix=probe-ok%2Flibrary%2Fconnection-test-/);
   const left = [];
   for await (const e of s3Store({ ...s3Config({ prefix: "probe-ok" }), ...keys() }).list("")) left.push(e.key);
   assert.deepEqual(left, [], "the probe object is gone");
@@ -178,4 +188,119 @@ test("with no store connected the registry hands out nothing and touches no keys
   assert.deepEqual(t.registry.state(), {
     stores: [], libraryStore: "", awayStore: "", keyStorage: { mode: "none", locked: false },
   });
+});
+
+test("Offline mode turned on in the middle of a listing stops the next page request", async () => {
+  const t = setup();
+  const prefix = "paging-offline";
+  const seed = s3Store({ ...s3Config({ prefix }), ...keys() });
+  for (let i = 0; i < 1005; i++) await seed.put(`k/${String(i).padStart(4, "0")}`, "x");
+  const id = await t.registry.save(s3Config({ prefix }), keys());
+  await t.registry.assign("library", id);
+
+  const seen = [];
+  let sent;
+  await assert.rejects(
+    (async () => {
+      for await (const e of t.registry.forRole("library").list("k/")) {
+        seen.push(e.key);
+        if (seen.length === 5) {
+          t.setOffline(true);
+          sent = server.requests.length;
+        }
+      }
+    })(),
+    { code: "offline" },
+  );
+  assert.ok(seen.length >= 5 && seen.length < 1005);
+  assert.equal(server.requests.length, sent, "the second page was never requested");
+});
+
+test("changes that overlap keep every store and role, because each starts from what the one before saved", async () => {
+  const t = setup({}, { slowSave: true });
+  const folder = (n) => ({ name: n, kind: "folder", path: fs.mkdtempSync(path.join(os.tmpdir(), "ms-registry-folder-")) });
+  const [a, b, c] = await Promise.all([t.registry.save(folder("A")), t.registry.save(folder("B")), t.registry.save(folder("C"))]);
+  assert.deepEqual(t.settings().stores.map((s) => s.name), ["A", "B", "C"]);
+  await Promise.all([t.registry.assign("away", c), t.registry.remove(b), t.registry.assign("library", a)]);
+  assert.deepEqual(t.settings().stores.map((s) => s.id), [a, c]);
+  assert.equal(t.settings().libraryStore, a);
+  assert.equal(t.settings().awayStore, c);
+});
+
+test("the first store connected becomes the library; later ones and edits leave the roles as they are, None included", async () => {
+  const t = setup();
+  const folder = (n) => ({ name: n, kind: "folder", path: fs.mkdtempSync(path.join(os.tmpdir(), "ms-registry-folder-")) });
+  const first = await t.registry.save(folder("First"));
+  assert.equal(t.settings().libraryStore, first);
+  const second = await t.registry.save(folder("Second"));
+  assert.equal(t.settings().libraryStore, first);
+  await t.registry.assign("library", "");
+  await t.registry.save({ ...folder("Second, renamed"), id: second });
+  await t.registry.save(folder("Third"));
+  assert.equal(t.settings().libraryStore, "", "a role someone cleared stays cleared");
+});
+
+// A stand-in for a team member's key: it reaches library/ and nothing else.
+function libraryOnly(inner, touched) {
+  const ok = (key) => key.startsWith("library/");
+  const gate = (key) => {
+    touched.push(key);
+    if (!ok(key)) throw new StoreError("denied", `Access denied (${key})`);
+  };
+  return {
+    list: async function* (prefix) { gate(prefix); yield* inner.list(prefix); },
+    get: async (key) => (gate(key), inner.get(key)),
+    head: async (key) => (gate(key), inner.head(key)),
+    put: async (key, body, opts) => (gate(key), inner.put(key, body, opts)),
+    delete: async (key) => (gate(key), inner.delete(key)),
+  };
+}
+
+test("the probe of the library role passes for a key that reaches library/ only, and stays inside it after the header read", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ms-probe-"));
+  const touched = [];
+  const res = await probeStore(libraryOnly(folderStore(root), touched), "library");
+  assert.deepEqual(res, { ok: true });
+  assert.deepEqual(touched.filter((k) => !k.startsWith("library/")), ["store.json"]);
+  assert.ok(touched.some((k) => k.startsWith("library/connection-test-")));
+  assert.deepEqual(fs.readdirSync(path.join(root, "library")), []);
+});
+
+test("the probe fails when the key can write but not list, and still deletes its object", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ms-probe-"));
+  const inner = folderStore(root);
+  const noList = { ...inner, list: async function* () { throw new StoreError("denied", "Access denied (list)"); } };
+  const res = await probeStore(noList, "library");
+  assert.deepEqual(res, { ok: false, error: "Access denied (list)" });
+  assert.deepEqual(fs.readdirSync(path.join(root, "library")), [], "the object written before the failure is gone");
+});
+
+test("a probe object that reads back wrong is still deleted; one that cannot be deleted is named in the result", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ms-probe-"));
+  const inner = folderStore(root);
+  const wrongBack = { ...inner, get: async (key) => (key.startsWith("library/") ? new TextEncoder().encode("other") : inner.get(key)) };
+  const first = await probeStore(wrongBack, "library");
+  assert.equal(first.ok, false);
+  assert.match(first.error, /did not read back the same/);
+  assert.deepEqual(fs.readdirSync(path.join(root, "library")), []);
+
+  const stuck = { ...inner, delete: async () => { throw new StoreError("denied", "Access denied (delete)"); } };
+  const second = await probeStore(stuck, "library");
+  assert.equal(second.ok, false);
+  assert.match(second.error, /library\/connection-test-[0-9a-f]{12} could not be deleted and may still be in the store/);
+});
+
+test("a remote endpoint must use https; only a server on this Mac may use http, and a refused one sends nothing", async () => {
+  const t = setup();
+  const before = server.requests.length;
+  const remote = s3Config({ endpoint: "http://s3.example.org" });
+  const tested = await t.registry.test({ id: "", ...remote }, keys());
+  assert.equal(tested.ok, false);
+  assert.match(tested.error, /must start with https:\/\/.*only for a server on this Mac/);
+  await assert.rejects(t.registry.save(remote, keys()), /must start with https:\/\//);
+  assert.deepEqual(t.settings().stores, [], "a refused store is not saved");
+  for (const endpoint of ["http://localhost:9000", "http://127.0.0.1:9000", "http://[::1]:9000", "https://s3.example.org"])
+    await t.registry.save(s3Config({ endpoint }), keys());
+  assert.equal(t.settings().stores.length, 4);
+  assert.equal(server.requests.length, before);
 });

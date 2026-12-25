@@ -8,7 +8,7 @@ import type {
   StoreTestResult,
 } from "../../shared/types.ts";
 import { folderStore } from "./folderStore.ts";
-import { s3Store } from "./s3Store.ts";
+import { assertSecureEndpoint, s3Store } from "./s3Store.ts";
 import type { Vault } from "./secrets.ts";
 import { StoreError, type Store } from "./types.ts";
 
@@ -26,9 +26,21 @@ function guarded(store: Store, offline: () => boolean): Store {
     throw new StoreError("offline", OFFLINE_MESSAGE);
   };
   return {
+    // checked before every pull, because a lazy listing sends its next page
+    // request inside the pull and Offline mode can turn on between pages
     async *list(prefix) {
       if (offline()) refuse();
-      yield* store.list(prefix);
+      const it = store.list(prefix)[Symbol.asyncIterator]();
+      try {
+        for (;;) {
+          if (offline()) refuse();
+          const next = await it.next();
+          if (next.done) return;
+          yield next.value;
+        }
+      } finally {
+        await it.return?.();
+      }
     },
     get: async (key) => (offline() ? refuse() : store.get(key)),
     head: async (key) => (offline() ? refuse() : store.head(key)),
@@ -57,11 +69,28 @@ function build(config: StoreConfig, keys: StoreKeys | null): Store {
   });
 }
 
-/** Writes, reads back and deletes one probe object, and refuses a store that
- *  announces a layout format this version does not know. */
-export async function probeStore(store: Store): Promise<StoreTestResult> {
+/** The part of a store each role uses. A team member's key reaches `library/`
+ *  only and a phone's key `inbox/` only, so a test of that role stays inside
+ *  its part and can pass for those keys. */
+const SCOPE: Record<StoreRole, string> = { library: "library/", away: "inbox/" };
+
+/** Writes, reads back, lists and deletes one probe object inside the role's
+ *  part of the store, and refuses a store that announces a layout format this
+ *  version does not know. The probe object is deleted on every exit after the
+ *  write; when that is not possible the result says so. */
+export async function probeStore(store: Store, role: StoreRole = "library"): Promise<StoreTestResult> {
+  const key = `${SCOPE[role]}connection-test-${randomBytes(6).toString("hex")}`;
+  let written = false;
+  let result: StoreTestResult;
   try {
-    const header = await store.get("store.json");
+    let header: Uint8Array | null = null;
+    try {
+      header = await store.get("store.json");
+    } catch (e) {
+      // a team member's key cannot read the root; whether it can use its own
+      // part is what the rest of the probe finds out
+      if (!(e instanceof StoreError && e.code === "denied")) throw e;
+    }
     if (header) {
       let format: unknown;
       try {
@@ -72,18 +101,36 @@ export async function probeStore(store: Store): Promise<StoreTestResult> {
       if (format !== 1)
         return { ok: false, error: `This store uses layout format ${String(format)}; this version of Meeting Scribe reads format 1.` };
     }
-    const key = `connection-test-${randomBytes(6).toString("hex")}`;
     const body = `Meeting Scribe connection test ${new Date().toISOString()}`;
     await store.put(key, body);
+    written = true;
     const back = await store.get(key);
-    if (!back || new TextDecoder().decode(back) !== body)
-      return { ok: false, error: "The test object was written but did not read back the same." };
-    await store.delete(key);
-    if (await store.head(key)) return { ok: false, error: "The test object could not be deleted." };
-    return { ok: true };
+    if (!back || new TextDecoder().decode(back) !== body) {
+      result = { ok: false, error: "The test object was written but did not read back the same." };
+    } else {
+      let listed = false;
+      for await (const e of store.list(key)) if (e.key === key) listed = true;
+      result = listed
+        ? { ok: true }
+        : { ok: false, error: `The test object was written but ${SCOPE[role]} could not be listed.` };
+    }
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    result = { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+  if (written) {
+    let cleaned = false;
+    try {
+      await store.delete(key);
+      cleaned = !(await store.head(key));
+    } catch {
+      cleaned = false;
+    }
+    if (!cleaned) {
+      const left = `The test object ${key} could not be deleted and may still be in the store.`;
+      result = { ok: false, error: result.ok ? left : `${result.error} ${left}` };
+    }
+  }
+  return result;
 }
 
 /** drop stray spaces and slashes a person pastes in with an endpoint or prefix */
@@ -112,8 +159,9 @@ export interface StoreRegistry {
   save(config: Omit<StoreConfig, "id"> & { id?: string }, keys?: StoreKeys): Promise<string>;
   remove(id: string): Promise<void>;
   assign(role: StoreRole, id: string): Promise<void>;
-  /** keys omitted: use the ones saved for config.id */
-  test(config: StoreConfig, keys?: StoreKeys): Promise<StoreTestResult>;
+  /** keys omitted: use the ones saved for config.id. The role is the part of
+   *  the store the test stays inside (the Shared library form tests "library"). */
+  test(config: StoreConfig, keys?: StoreKeys, role?: StoreRole): Promise<StoreTestResult>;
 }
 
 export function createRegistry(env: {
@@ -123,6 +171,14 @@ export function createRegistry(env: {
 }): StoreRegistry {
   const offline = () => env.loadSettings().offlineMode;
   const guard = (s: Store) => guarded(s, offline);
+  // Changes read settings, change them and write them back; one at a time, so
+  // a later change starts from what the earlier one saved.
+  let changes: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = changes.then(fn, fn);
+    changes = run.catch(() => {});
+    return run;
+  };
 
   return {
     forRole(role) {
@@ -147,41 +203,46 @@ export function createRegistry(env: {
       };
     },
 
-    async save(input, keys) {
-      const s = env.loadSettings();
-      const id = input.id ?? newId();
-      const config = tidy({ ...input, id });
-      if (config.kind === "s3" && keys) env.vault.set(id, keys);
-      // a store switched to a folder has no use for the keys it had
-      if (config.kind === "folder") env.vault.remove(id);
-      const stores = s.stores.some((c) => c.id === id)
-        ? s.stores.map((c) => (c.id === id ? config : c))
-        : [...s.stores, config];
-      await env.saveSettings({ stores });
-      return id;
-    },
+    save: (input, keys) =>
+      inTurn(async () => {
+        const s = env.loadSettings();
+        const id = input.id ?? newId();
+        const config = tidy({ ...input, id });
+        if (config.kind === "s3") assertSecureEndpoint(config.endpoint ?? "");
+        if (config.kind === "s3" && keys) env.vault.set(id, keys);
+        // a store switched to a folder has no use for the keys it had
+        if (config.kind === "folder") env.vault.remove(id);
+        const known = s.stores.some((c) => c.id === id);
+        const stores = known ? s.stores.map((c) => (c.id === id ? config : c)) : [...s.stores, config];
+        // the first store connected becomes the library; after that the roles
+        // change only when someone assigns them, including leaving one at None
+        await env.saveSettings(s.stores.length === 0 ? { stores, libraryStore: id } : { stores });
+        return id;
+      }),
 
-    async remove(id) {
-      const s = env.loadSettings();
-      env.vault.remove(id);
-      await env.saveSettings({
-        stores: s.stores.filter((c) => c.id !== id),
-        libraryStore: s.libraryStore === id ? "" : s.libraryStore,
-        awayStore: s.awayStore === id ? "" : s.awayStore,
-      });
-    },
+    remove: (id) =>
+      inTurn(async () => {
+        const s = env.loadSettings();
+        env.vault.remove(id);
+        await env.saveSettings({
+          stores: s.stores.filter((c) => c.id !== id),
+          libraryStore: s.libraryStore === id ? "" : s.libraryStore,
+          awayStore: s.awayStore === id ? "" : s.awayStore,
+        });
+      }),
 
-    async assign(role, id) {
-      const s = env.loadSettings();
-      if (id !== "" && !s.stores.some((c) => c.id === id)) throw new StoreError("failed", "That store is not connected.");
-      await env.saveSettings(role === "library" ? { libraryStore: id } : { awayStore: id });
-    },
+    assign: (role, id) =>
+      inTurn(async () => {
+        const s = env.loadSettings();
+        if (id !== "" && !s.stores.some((c) => c.id === id)) throw new StoreError("failed", "That store is not connected.");
+        await env.saveSettings(role === "library" ? { libraryStore: id } : { awayStore: id });
+      }),
 
-    async test(config, keys) {
+    async test(config, keys, role = "library") {
       if (offline()) return { ok: false, error: OFFLINE_MESSAGE };
       try {
         const store = guard(build(config, keys ?? env.vault.get(config.id)));
-        return await probeStore(store);
+        return await probeStore(store, role);
       } catch (e) {
         return { ok: false, error: e instanceof Error ? e.message : String(e) };
       }

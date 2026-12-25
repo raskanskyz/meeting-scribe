@@ -46,6 +46,7 @@ import {
   type Llm,
 } from "./summarize";
 import { detect, listProviders, selected, status } from "./providers";
+import { updateSettingsFile } from "./settingsFile";
 import { DIARIZE_MODEL, modelEngine } from "../shared/types";
 import type { TranscriptMatch } from "../shared/search";
 import type {
@@ -90,6 +91,8 @@ const DEFAULT_SETTINGS: Settings = {
   stores: [],
   libraryStore: "",
   awayStore: "",
+  memberId: "",
+  memberName: "",
 };
 
 const settingsPath = () => path.join(app.getPath("userData"), "settings.json");
@@ -316,10 +319,8 @@ export function loadSettings(): Settings {
   }
 }
 
-export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
-  const next = { ...loadSettings(), ...patch };
-  await fsp.writeFile(settingsPath(), JSON.stringify(next, null, 2));
-  return next;
+export function saveSettings(patch: Partial<Settings>): Promise<Settings> {
+  return updateSettingsFile(settingsPath(), loadSettings, patch);
 }
 
 const writeStreams = new Map<string, fs.WriteStream>();

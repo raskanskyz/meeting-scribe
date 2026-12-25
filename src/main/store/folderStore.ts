@@ -30,6 +30,26 @@ function failure(e: unknown, key: string): StoreError {
 export function folderStore(root: string): Store {
   const file = (key: string) => path.join(root, ...key.split("/"));
 
+  /** A link inside the store folder could lead anywhere, and the key rules only
+   *  check the key's text. Refuse any key whose path below the root passes
+   *  through a symbolic link, so every operation stays inside the chosen folder. */
+  async function confine(key: string): Promise<void> {
+    let at = root;
+    for (const part of key.split("/")) {
+      at = path.join(at, part);
+      try {
+        if ((await fsp.lstat(at)).isSymbolicLink())
+          throw new StoreError("denied", `${key} goes through a link, which a store folder does not follow.`);
+      } catch (e) {
+        if (e instanceof StoreError) throw e;
+        const code = (e as NodeJS.ErrnoException).code;
+        // nothing exists from here down, so nothing can be a link
+        if (code === "ENOENT" || code === "ENOTDIR") return;
+        throw failure(e, key);
+      }
+    }
+  }
+
   async function stat(key: string): Promise<StoreEntry | null> {
     try {
       const s = await fsp.stat(file(key), { bigint: true });
@@ -67,6 +87,7 @@ export function folderStore(root: string): Store {
       const parts = prefix.split("/");
       const partial = parts.pop()!;
       const dir = parts.join("/");
+      if (dir !== "") await confine(dir);
       const lead = dir === "" ? partial : `${dir}/${partial}`;
       const found: StoreEntry[] = [];
       for await (const e of walk(dir)) if (e.key.startsWith(lead)) found.push(e);
@@ -76,6 +97,7 @@ export function folderStore(root: string): Store {
 
     async get(key) {
       assertValidKey(key);
+      await confine(key);
       try {
         return new Uint8Array(await fsp.readFile(file(key)));
       } catch (e) {
@@ -87,11 +109,13 @@ export function folderStore(root: string): Store {
 
     async head(key) {
       assertValidKey(key);
+      await confine(key);
       return stat(key);
     },
 
     async put(key, body) {
       assertValidKey(key);
+      await confine(key);
       const target = file(key);
       const tmp = path.join(path.dirname(target), `.${path.basename(target)}.${randomBytes(6).toString("hex")}${PARTIAL}`);
       try {
@@ -106,6 +130,7 @@ export function folderStore(root: string): Store {
 
     async delete(key) {
       assertValidKey(key);
+      await confine(key);
       try {
         // a directory at this path is not this key, so there is nothing to delete
         if (await stat(key)) await fsp.rm(file(key), { force: true });

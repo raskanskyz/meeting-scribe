@@ -42,8 +42,11 @@ const api = {
     ipcRenderer.invoke("store:remove", id),
   storeAssign: (role: StoreRole, id: string): Promise<StoreState> =>
     ipcRenderer.invoke("store:assign", role, id),
-  storeTest: (config: StoreConfig, keys?: StoreKeys): Promise<StoreTestResult> =>
-    ipcRenderer.invoke("store:test", config, keys),
+  storeTest: (
+    config: StoreConfig,
+    keys?: StoreKeys,
+    role?: StoreRole,
+  ): Promise<StoreTestResult> => ipcRenderer.invoke("store:test", config, keys, role),
   pickFolder: (): Promise<string | null> =>
     ipcRenderer.invoke("dialog:pickFolder"),
   confirmDialog: (opts: {

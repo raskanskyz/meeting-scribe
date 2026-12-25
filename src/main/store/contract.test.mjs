@@ -166,6 +166,40 @@ describe("folder store", () => {
     await assert.rejects(s.put("../planted.txt", "x"), { code: "invalid-key" });
     assert.equal(fs.existsSync(path.join(outer, "planted.txt")), false);
   });
+
+  test("a link inside the store folder is never followed, by any of the five operations", async () => {
+    const outer = fs.mkdtempSync(path.join(os.tmpdir(), "ms-folder-outer-"));
+    folders.push(outer);
+    fs.mkdirSync(path.join(outer, "elsewhere"));
+    fs.writeFileSync(path.join(outer, "elsewhere", "secret.txt"), "outside");
+    fs.mkdirSync(path.join(outer, "root"));
+    fs.symlinkSync(path.join(outer, "elsewhere"), path.join(outer, "root", "linked"));
+    fs.symlinkSync(path.join(outer, "elsewhere", "secret.txt"), path.join(outer, "root", "file-link"));
+    const s = folderStore(path.join(outer, "root"));
+    const denied = { name: "StoreError", code: "denied" };
+    await assert.rejects(s.get("linked/secret.txt"), denied);
+    await assert.rejects(s.get("file-link"), denied);
+    await assert.rejects(s.head("linked/secret.txt"), denied);
+    await assert.rejects(s.put("linked/planted.txt", "x"), denied);
+    await assert.rejects(s.put("file-link", "overwritten"), denied);
+    await assert.rejects(s.delete("linked/secret.txt"), denied);
+    await assert.rejects(s.delete("file-link"), denied);
+    await assert.rejects(collect(s.list("linked/")), denied);
+    assert.deepEqual((await collect(s.list(""))).map((e) => e.key), [], "linked entries are not listed either");
+    assert.equal(fs.readFileSync(path.join(outer, "elsewhere", "secret.txt"), "utf8"), "outside");
+    assert.deepEqual(fs.readdirSync(path.join(outer, "elsewhere")), ["secret.txt"]);
+  });
+
+  test("the chosen folder itself may be reached through a link", async () => {
+    const outer = fs.mkdtempSync(path.join(os.tmpdir(), "ms-folder-outer-"));
+    folders.push(outer);
+    fs.mkdirSync(path.join(outer, "real"));
+    fs.symlinkSync(path.join(outer, "real"), path.join(outer, "chosen"));
+    const s = folderStore(path.join(outer, "chosen"));
+    await s.put("a/b.txt", "ok");
+    assert.equal(new TextDecoder().decode(await s.get("a/b.txt")), "ok");
+    assert.deepEqual((await collect(s.list(""))).map((e) => e.key), ["a/b.txt"]);
+  });
 });
 
 describe("S3 store", () => {

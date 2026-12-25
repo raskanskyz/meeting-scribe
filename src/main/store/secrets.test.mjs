@@ -31,7 +31,7 @@ function fakeSafeStorage({ available = true, encryptThrows = false, decryptThrow
     },
   };
 }
-const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ms-vault-")), "ud", "store-keys.json");
+const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ms-vault-")), "ud", "store-keys", "keys.json");
 
 test("keys round trip through a restart and the file never holds the secret in clear", () => {
   const file = tmpFile();
@@ -73,7 +73,7 @@ test("when safeStorage throws while encrypting the keys still save, as a user-on
   assert.deepEqual(createVault(file, fakeSafeStorage({ encryptThrows: true })).get("s-1"), KEYS);
 });
 
-test("a file that can no longer be decrypted is locked: no keys, no crash, and saving new keys recovers", () => {
+test("a file that can no longer be decrypted is locked: no keys, no crash, and saved keys never replace unreadable ones", () => {
   const file = tmpFile();
   const first = createVault(file, fakeSafeStorage());
   first.set("s-1", KEYS);
@@ -84,15 +84,43 @@ test("a file that can no longer be decrypted is locked: no keys, no crash, and s
   assert.equal(after.get("s-1"), null);
   assert.equal(after.has("s-2"), false);
 
-  const fresh = fakeSafeStorage();
-  const recovered = createVault(file, fresh);
-  // same file, now readable again: the earlier keys were never lost on disk
-  assert.deepEqual(recovered.get("s-1"), KEYS);
-
-  after.set("s-1", KEYS);
+  // entering the keys of one store again must not cost the other store its keys
+  const NEW = { accessKeyId: "AKIDNEW", secretAccessKey: "replacement-secret" };
+  after.set("s-1", NEW);
   assert.deepEqual(after.status(), { mode: "encrypted", locked: false });
-  assert.deepEqual(createVault(file, fresh).get("s-1"), KEYS);
-  assert.equal(createVault(file, fresh).get("s-2"), null);
+
+  const fresh = fakeSafeStorage();
+  const readable = createVault(file, fresh);
+  assert.deepEqual(readable.get("s-1"), NEW);
+  assert.deepEqual(readable.get("s-2"), OTHER);
+});
+
+test("disconnecting while the file is locked changes nothing on disk", () => {
+  const file = tmpFile();
+  createVault(file, fakeSafeStorage()).set("s-1", KEYS);
+  const before = fs.readFileSync(file, "utf8");
+  createVault(file, fakeSafeStorage({ decryptThrows: true })).remove("s-1");
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+});
+
+test("a keys file that is not even JSON is kept beside new keys, not deleted", () => {
+  const file = tmpFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "{ not json");
+  const v = createVault(file, fakeSafeStorage());
+  assert.deepEqual(v.status(), { mode: "encrypted", locked: true });
+  v.set("s-1", KEYS);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).previous, "{ not json");
+  assert.deepEqual(createVault(file, fakeSafeStorage()).get("s-1"), KEYS);
+});
+
+test("the keys sit in a folder only this user can enter, and a leftover temp file does not loosen the mode", () => {
+  const file = tmpFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o755 });
+  fs.writeFileSync(`${file}.tmp`, "stale", { mode: 0o644 });
+  createVault(file, fakeSafeStorage()).set("s-1", KEYS);
+  assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 });
 
 test("removing a store's keys keeps the others, and removing the last one deletes the file", () => {
