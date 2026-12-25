@@ -1,6 +1,6 @@
 # Meeting Scribe
 
-Local meeting recorder + transcriber for macOS. Records two tracks - your mic, and everyone else via a direct system-audio tap - then transcribes (Hebrew via [ivrit.ai](https://www.ivrit.ai/) fine-tunes, English and more via Whisper), identifies who said what, and writes a summary. Everything runs on your Mac; recordings and transcripts never leave it (summaries optionally go through an AI command-line tool you already use, Claude Code or Codex - or turn on offline mode and nothing touches the network at all).
+Local meeting recorder + transcriber for macOS. Records two tracks - your mic, and everyone else via a direct system-audio tap - then transcribes (Hebrew via [ivrit.ai](https://www.ivrit.ai/) fine-tunes, English and more via Whisper), identifies who said what, and writes a summary. Everything runs on your Mac; recordings and transcripts never leave it unless you share through a store you connect (summaries optionally go through an AI command-line tool you already use, Claude Code or Codex - or turn on offline mode and nothing touches the network at all).
 
 ## Screenshots
 
@@ -188,7 +188,11 @@ Each recording is a folder in the recordings directory (Settings → Storage):
 Recording, transcription, and diarization run entirely on-device. Network is
 used only to download models from Hugging Face and, if enabled, to run AI
 polish/summaries through the CLI you picked (Claude Code or Codex) - and offline mode
-turns both off.
+turns both off. Nothing leaves your Mac unless you share through a store you
+connect (Settings → Shared library: a folder or an S3-compatible bucket, see
+[docs/store.md](docs/store.md)); with no store connected nothing is ever sent
+there, and offline mode stops every store call too. The store's access keys are
+kept in an encrypted file, not in the settings file.
 
 **Screen context is the exception to "transcript only".** If you enable it, the
 screenshots (JPEG, up to 1280 px wide) and the text recognized in them are sent

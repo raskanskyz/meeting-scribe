@@ -1,5 +1,55 @@
 import type { Appearance } from "./appearance";
 
+/** A place that holds the shared layout of docs/store.md. Everything here may
+ *  sit in settings.json; the access keys never do (see main/store/secrets.ts). */
+export interface StoreConfig {
+  id: string;
+  /** what the person calls it, shown in Settings */
+  name: string;
+  kind: "s3" | "folder";
+  /** folder store: absolute path of the store's root */
+  path?: string;
+  /** s3 store: https://host[:port] of the S3-compatible API */
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  /** s3 store: folder inside the bucket that is the store's root */
+  prefix?: string;
+  /** bucket in the URL path rather than the host name */
+  pathStyle?: boolean;
+}
+
+/** The two access keys of an s3 store, as typed into the Connect a store form */
+export interface StoreKeys {
+  accessKeyId: string;
+  secretAccessKey: string;
+}
+
+export type StoreRole = "library" | "away";
+
+/** How the saved access keys are protected on this Mac */
+export interface StoreKeyStorage {
+  /** none: nothing saved yet; encrypted: Electron safeStorage (macOS Keychain);
+   *  user-only: a file only this macOS user can read, used when encryption failed */
+  mode: "none" | "encrypted" | "user-only";
+  /** a saved file exists but safeStorage could not decrypt it, for example
+   *  after reinstalling an unsigned build: the keys must be entered again */
+  locked: boolean;
+}
+
+export interface StoreState {
+  stores: (StoreConfig & { hasKeys: boolean })[];
+  libraryStore: string;
+  awayStore: string;
+  keyStorage: StoreKeyStorage;
+}
+
+export interface StoreTestResult {
+  ok: boolean;
+  /** what a person can act on, when ok is false */
+  error?: string;
+}
+
 export interface Settings {
   recordingsDir: string;
   language: string;
@@ -48,6 +98,12 @@ export interface Settings {
   systemCapture: "auto" | "loopback" | "blackhole";
   /** light or dark window; 'system' follows macOS */
   appearance: Appearance;
+  /** every store the person connected; their keys live in the secrets file, not here */
+  stores: StoreConfig[];
+  /** id of the store that holds the shared library ('' = none) */
+  libraryStore: string;
+  /** id of the store a phone uses to reach this Mac when away ('' = none); may differ from libraryStore */
+  awayStore: string;
 }
 
 /** How the call-audio track is captured. `loopback` taps the system audio

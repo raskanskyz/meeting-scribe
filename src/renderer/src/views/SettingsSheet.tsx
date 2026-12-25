@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { api } from "../api";
+import ConnectStoreForm from "../components/ConnectStoreForm";
 import DownloadError from "../components/DownloadError";
 import ProviderPicker from "../components/ProviderPicker";
 import Toggle from "../components/Toggle";
@@ -11,6 +12,7 @@ import {
   type AudioSetupStatus,
   type DownloadProgress,
   type Settings,
+  type StoreState,
 } from "../../../shared/types";
 
 export type SettingsGroup =
@@ -18,6 +20,7 @@ export type SettingsGroup =
   | "speakers"
   | "ai"
   | "privacy"
+  | "library"
   | "storage"
   | "models"
   | "appearance";
@@ -27,6 +30,7 @@ const GROUPS: { id: SettingsGroup; label: string }[] = [
   { id: "speakers", label: "Speakers" },
   { id: "ai", label: "Polish and summaries" },
   { id: "privacy", label: "Privacy" },
+  { id: "library", label: "Shared library" },
   { id: "storage", label: "Storage" },
   { id: "models", label: "Transcription models" },
   { id: "appearance", label: "Appearance" },
@@ -80,6 +84,9 @@ export default function SettingsSheet({
   const savedTimer = useRef<number | undefined>(undefined);
   const [audio, setAudio] = useState<AudioSetupStatus | null>(null);
   const [voices, setVoices] = useState<string[]>([]);
+  const [stores, setStores] = useState<StoreState | null>(null);
+  // the id being edited, "new" for a store being connected, null for neither
+  const [editing, setEditing] = useState<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   useModalFocus(sheet);
@@ -98,6 +105,11 @@ export default function SettingsSheet({
       }),
     [],
   );
+
+  useEffect(() => {
+    // read only when the group is opened, so an app with no store never asks the Keychain
+    if (group === "library") api.storeState().then(setStores);
+  }, [group]);
 
   useEffect(() => {
     api.audioStatus().then(setAudio);
@@ -598,6 +610,100 @@ export default function SettingsSheet({
                   if you need one.
                 </p>
               </div>
+            </>
+          )}
+
+          {group === "library" && (
+            <>
+              <p className="hint">
+                Connect a store to share meetings with other people: a folder, or any
+                S3-compatible bucket. Nothing is shared until you choose to share a
+                meeting, and recordings stay Local by default.
+              </p>
+              {settings.offlineMode && (
+                <div className="warn-banner">
+                  Offline mode is on, so Meeting Scribe does not contact any store.
+                </div>
+              )}
+              {stores?.keyStorage.locked && (
+                <div className="warn-banner">
+                  The saved access keys could not be unlocked, which can happen after
+                  reinstalling the app. Open each bucket store with Edit and enter its keys
+                  again.
+                </div>
+              )}
+              {stores && stores.keyStorage.mode === "user-only" && (
+                <div className="warn-banner">
+                  macOS could not encrypt the access keys here, so they are saved in a file
+                  that only your macOS user can read.
+                </div>
+              )}
+              {stores && stores.keyStorage.mode === "encrypted" && !stores.keyStorage.locked && (
+                <p className="hint">Access keys are encrypted with the macOS Keychain.</p>
+              )}
+              {stores && stores.stores.length > 0 && (
+                <>
+                  <ul className="store-list" aria-label="Connected stores">
+                    {stores.stores.map((st) => (
+                      <li key={st.id}>
+                        <div className="store-main">
+                          <b>{st.name}</b>
+                          <span className="store-where">
+                            {st.kind === "folder" ? st.path : `${st.endpoint} / ${st.bucket}${st.prefix ? `/${st.prefix}` : ""}`}
+                          </span>
+                        </div>
+                        {st.id === stores.libraryStore && <span className="badge ok">Library</span>}
+                        {!st.hasKeys && <span className="badge">Keys needed</span>}
+                        <button onClick={() => setEditing(st.id)}>Edit</button>
+                        <button
+                          onClick={async () => {
+                            const ok = await api.confirmDialog({
+                              message: `Disconnect "${st.name}"?`,
+                              detail: "Meeting Scribe forgets this store and its saved keys. Nothing in the store is deleted.",
+                              confirmLabel: "Disconnect",
+                            });
+                            if (ok) setStores(await api.storeRemove(st.id));
+                          }}
+                        >
+                          Disconnect
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="field">
+                    <label htmlFor="set-library-store">Library store</label>
+                    <select
+                      id="set-library-store"
+                      value={stores.libraryStore}
+                      onChange={async (e) => setStores(await api.storeAssign("library", e.target.value))}
+                    >
+                      <option value="">None</option>
+                      {stores.stores.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              )}
+              {stores && editing === null && (
+                <button onClick={() => setEditing("new")}>
+                  {stores.stores.length ? "Connect another store" : "Connect a store"}
+                </button>
+              )}
+              {stores && editing !== null && (
+                <ConnectStoreForm
+                  key={editing}
+                  existing={stores.stores.find((st) => st.id === editing)}
+                  offline={settings.offlineMode}
+                  onSaved={(next) => {
+                    setStores(next);
+                    setEditing(null);
+                  }}
+                  onCancel={() => setEditing(null)}
+                />
+              )}
             </>
           )}
 

@@ -87,6 +87,9 @@ const DEFAULT_SETTINGS: Settings = {
   hideFromCapture: true,
   systemCapture: "auto",
   appearance: "system",
+  stores: [],
+  libraryStore: "",
+  awayStore: "",
 };
 
 const settingsPath = () => path.join(app.getPath("userData"), "settings.json");
@@ -311,6 +314,12 @@ export function loadSettings(): Settings {
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
+}
+
+export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
+  const next = { ...loadSettings(), ...patch };
+  await fsp.writeFile(settingsPath(), JSON.stringify(next, null, 2));
+  return next;
 }
 
 const writeStreams = new Map<string, fs.WriteStream>();
@@ -610,9 +619,10 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle("voiceprints:names", async () =>
     Object.keys((await readJson<Record<string, unknown>>(voiceprintsPath())) ?? {}).sort(),
   );
-  ipcMain.handle("settings:set", async (_e, patch: Partial<Settings>) => {
-    const next = { ...loadSettings(), ...patch };
-    await fsp.writeFile(settingsPath(), JSON.stringify(next, null, 2));
+  ipcMain.handle("settings:set", async (_e, raw: Partial<Settings>) => {
+    // stores and their roles change only through store:* so their keys stay in step
+    const { stores: _s, libraryStore: _l, awayStore: _a, ...patch } = raw;
+    const next = await saveSettings(patch);
     if ("appearance" in patch)
       nativeTheme.themeSource = themeSource(next.appearance);
     if ("hideFromCapture" in patch) {

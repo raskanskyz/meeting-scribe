@@ -14,6 +14,11 @@ import type {
   RecordingMeta,
   ScreenSourcesResult,
   Settings,
+  StoreConfig,
+  StoreKeys,
+  StoreRole,
+  StoreState,
+  StoreTestResult,
   ReidentifyResult,
   SpeakerInfo,
   SummaryResult,
@@ -28,6 +33,17 @@ const api = {
   voiceprintNames: (): Promise<string[]> => ipcRenderer.invoke("voiceprints:names"),
   setSettings: (patch: Partial<Settings>): Promise<Settings> =>
     ipcRenderer.invoke("settings:set", patch),
+  storeState: (): Promise<StoreState> => ipcRenderer.invoke("store:state"),
+  storeSave: (
+    config: Omit<StoreConfig, "id"> & { id?: string },
+    keys?: StoreKeys,
+  ): Promise<StoreState> => ipcRenderer.invoke("store:save", config, keys),
+  storeRemove: (id: string): Promise<StoreState> =>
+    ipcRenderer.invoke("store:remove", id),
+  storeAssign: (role: StoreRole, id: string): Promise<StoreState> =>
+    ipcRenderer.invoke("store:assign", role, id),
+  storeTest: (config: StoreConfig, keys?: StoreKeys): Promise<StoreTestResult> =>
+    ipcRenderer.invoke("store:test", config, keys),
   pickFolder: (): Promise<string | null> =>
     ipcRenderer.invoke("dialog:pickFolder"),
   confirmDialog: (opts: {

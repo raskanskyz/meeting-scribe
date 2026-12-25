@@ -9,7 +9,8 @@ import {
 } from "electron";
 import fs from "node:fs";
 import path from "node:path";
-import { loadSettings, registerIpc, restoreOutputDevice } from "./ipc";
+import { loadSettings, registerIpc, restoreOutputDevice, saveSettings } from "./ipc";
+import { registerStoreIpc } from "./store/ipc";
 import { serveMedia } from "./media";
 import { ensureMultiOutput } from "./audio";
 import { audioEnsure, captureMode } from "./audiosetup";
@@ -164,6 +165,7 @@ function createWindow(): void {
   });
 
   registerIpc(win);
+  registerStoreIpc({ userDataDir: app.getPath("userData"), loadSettings, saveSettings });
   createTray(win);
   buildAppMenu(win);
   startMeetingReminders(win);

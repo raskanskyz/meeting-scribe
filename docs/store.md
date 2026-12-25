@@ -1,0 +1,141 @@
+# Store layout, format 1
+
+A **store** is a place outside the recordings folder where Meeting Scribe can
+keep shared files. It is either a plain **folder** (for example inside a git
+repository, a notes vault or a synced drive) or any **S3-compatible bucket**
+(Amazon S3, Cloudflare R2, Backblaze B2, Garage, MinIO and the like). The same
+layout is used on both.
+
+You connect a store under Settings → Shared library. With no store connected,
+Meeting Scribe behaves exactly as before and nothing leaves your Mac.
+
+## Layout
+
+```
+<root>/
+  store.json                               {"format":1,"createdAt":"…"}  written once
+  inbox/<deviceId>/<captureId>/
+      audio.ogg.age                        the phone writes it once
+      meta.json.age                        the phone writes it once, after the audio;
+                                           its presence means the upload is complete
+      ack.json                             the Mac writes it after ingest:
+                                           {"captureId","status":"ingested"|"rejected","reason"?,"at"}
+  library/
+      README.md                            a static guide for agents; the first publisher writes it
+      digests/<yyyy>/<mm>/<stem>.<writer>.md
+      meetings/<yyyy>/<mm>/<stem>.<writer>/
+          meta.json  transcript.md  transcript.json  speakers.json  summary.json  [audio.ogg]
+      changes/<yyyy-mm-dd>/<utc-stamp>.<writer>.<captureId>.json
+                                           {"op":"publish"|"retract","stem","writer","rev","at"}
+      members/<writer>.json                {"id","name","appVersion","updatedAt"}; only that member writes it
+```
+
+- `<root>` is the folder you chose, or the optional folder inside the bucket.
+- `<stem>` is `<date>_<hhmm>_<slug>_<key8>`, for example
+  `2026-12-24_1000_weekly-sync_k3f9a2c1`. `key8` is the first 8 hex characters
+  of the SHA-256 of the meeting key, so two captures of one meeting sort next to
+  each other. `<yyyy>/<mm>` and `<date>_<hhmm>` come from the meeting's start in UTC.
+- `<writer>` is one install of Meeting Scribe that publishes to the library,
+  for example `m-7f3a9c`.
+- `speakers.json` in the library holds names and talk time only. It never
+  holds voiceprints; those never leave the Mac.
+- Change markers are immutable and uniquely named. A client finds new work by
+  listing today's and yesterday's `changes/` folders and does a full listing once
+  a day and on request.
+- A retraction deletes the writer's own digest and meeting folder, then writes
+  a `retract` marker.
+- A client that finds a `store.json` with a `format` other than 1 refuses to
+  use the store. Test connection says so.
+
+Which of these objects exist depends on the features in use: this version
+connects, tests and guards stores; the inbox and library objects are written by
+the phone and sharing features that build on it.
+
+## One writer per object
+
+Every object has exactly one writer. No file is shared and mutable, and nothing
+needs a conditional write, which Backblaze B2 and Garage do not support. Where
+two parties could want the same name, the writer's id is part of the name.
+
+## Keys and access
+
+| Key | Needs |
+|---|---|
+| Mac key | Read, write, list and delete on the whole store. |
+| Phone key (away route only) | Read, write and list on `inbox/` only. Where the provider cannot limit a key to a prefix (Cloudflare R2), use a separate inbox bucket. |
+| Team member key | Read, write and list on `library/`. |
+
+Any member key can overwrite or delete any library object. If a team shares a
+bucket, turn on bucket versioning so a deletion can be undone.
+
+## How the keys are kept
+
+The access key ID and secret access key you type into the Connect a store form
+are sent once to the app's main process and never come back to the window. They
+are **not** in `settings.json`; that file holds only the store's name, endpoint,
+region, bucket, folder, path-style switch and which store is the library and
+which the away-route store.
+
+The keys are kept in `store-keys.json` in the app's data folder, encrypted with
+Electron's `safeStorage` (the macOS Keychain). Meeting Scribe is not code-signed
+by Apple, so after reinstalling it macOS may refuse to give the Keychain key back.
+Then:
+
+- if encryption works but the saved file cannot be decrypted, Settings says the
+  saved keys could not be unlocked and you enter them again;
+- if encryption is not available or fails when saving, the keys are written to a
+  file that only your macOS user can read, and Settings says so.
+
+A store folder or a Keychain you never use is never touched: the file is only
+read once a store is connected.
+
+## Offline mode
+
+With Offline mode on, every store call refuses before anything is sent: no
+listing, no reads, no writes, and Test connection is unavailable. One guard in
+the store registry enforces this for every store the app opens, and it reads the
+setting on each call, so switching Offline mode on also stops stores opened
+earlier.
+
+## Key rules
+
+Keys use `/` between segments and are the same on both backends:
+
+- no empty, `.` or `..` segment, no leading or trailing `/`, no backslash or
+  control character;
+- at most 1024 bytes in UTF-8, and at most 200 bytes in each segment;
+- `list(prefix)` matches a raw string prefix (`p/a` finds `p/a` and `p/ab`),
+  returns keys in ascending byte order and follows every page.
+
+A folder store keeps each key as a file, so on a case-insensitive file system
+(the macOS default) keys that differ only in case are the same file. Meeting
+Scribe's own names are lower-case apart from the writer id, so this does not
+arise in the layout above.
+
+## Using a bucket
+
+The S3 backend signs requests with AWS Signature Version 4, implemented in the
+app (`src/main/store/sigv4.ts`), not with the AWS SDK: the SDK's default
+checksums break several S3-compatible stores. It uses ListObjectsV2, GetObject,
+HeadObject, PutObject and DeleteObject.
+
+| Field | Meaning |
+|---|---|
+| Endpoint | `https://host[:port]` of the S3 API |
+| Region | the region the bucket lives in; `us-east-1` for servers that ignore it |
+| Bucket | the bucket name |
+| Access key ID, Secret access key | a key that may read, write, list and delete in the bucket |
+| Path-style | on: the bucket is in the path (`endpoint/bucket/key`); off: in the host (`bucket.endpoint/key`) |
+| Folder inside the bucket | optional; the store's root is this folder |
+
+Test connection checks `store.json`, then writes, reads back and deletes one
+`connection-test-…` object. It does not leave anything behind.
+
+## Tests
+
+`npm test` runs the Signature Version 4 vectors (AWS's published test suite and
+the examples from the Amazon S3 documentation) and one contract suite against
+the folder store and against a real S3-compatible server. The test script starts
+that server (`rclone serve s3`, pinned version and checksum, downloaded once
+into `~/.cache/meeting-scribe-test`) as your user on a loopback port; it needs no
+administrator rights. Set `MS_RCLONE` to use an rclone binary you already have.

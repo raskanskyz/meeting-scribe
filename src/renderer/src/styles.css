@@ -2126,3 +2126,47 @@ input.title-input:focus-visible,
   background: var(--pn2);
   font: 600 18px var(--serif);
 }
+
+/* Shared library: connected stores and the Connect a store form */
+.field > .lbl {
+  font-size: 12px;
+  font-weight: 600;
+}
+.store-error {
+  color: var(--rec);
+  user-select: text;
+}
+.store-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--ln);
+  border-radius: 6px;
+}
+.store-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.store-list li + li {
+  border-top: 1px solid var(--ln);
+}
+.store-list .store-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.store-list .store-where {
+  overflow: hidden;
+  color: var(--dm);
+  font: 11.5px var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
