@@ -42,6 +42,8 @@ class RecordingRepository(private val root: File) {
         check(tmp.renameTo(target)) { "could not save ${recording.id}" }
     }
 
+    /** Serialised: the recorder thread finishing and a title edit both rewrite state.json. */
+    @Synchronized
     fun update(id: String, change: (Recording) -> Recording): Recording? = get(id)?.let { change(it).also(::save) }
 
     fun finish(id: String, durationMs: Long, gaps: List<Gap>, interrupted: Boolean = false) =

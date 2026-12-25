@@ -40,9 +40,11 @@ fun RecordScreen(graph: Graph, onRecord: () -> Unit, onStop: () -> Unit) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(status.recordingId) { while (true) { now = System.currentTimeMillis(); delay(500) } }
     val recording = status.recordingId != null
-    var title by remember { mutableStateOf("") }
+    // Seeded from what will be sent, so the field still shows it after the activity is re-created.
+    var title by remember { mutableStateOf(status.recordingId?.let { graph.repo.get(it)?.title } ?: graph.nextTitle) }
+    var wasRecording by remember { mutableStateOf(recording) }
     // A finished recording's title does not carry over to the next one.
-    LaunchedEffect(recording) { if (!recording) title = "" }
+    LaunchedEffect(recording) { if (wasRecording && !recording) title = ""; wasRecording = recording }
     val paired by graph.paired.collectAsState()
     val last = recordings.firstOrNull { it.id != status.recordingId }
 

@@ -1,6 +1,7 @@
 package app.meetingscribe.phone
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -55,6 +56,8 @@ class ScreensTest {
     @Test fun a_title_typed_before_recording_is_kept_for_the_next_recording() {
         rule.onNodeWithTag("title").performTextInput("Launch plan sync")
         assertEquals("Launch plan sync", graph.nextTitle)
+        rule.activityRule.scenario.recreate()
+        rule.onNodeWithTag("title").assertTextContains("Launch plan sync")
         graph.nextTitle = ""
     }
 
