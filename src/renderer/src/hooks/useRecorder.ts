@@ -95,20 +95,26 @@ async function openTrack(
             ...RAW_AUDIO,
           },
         });
-  const analyser = ctx.createAnalyser();
-  analyser.fftSize = 1024;
-  const source = ctx.createMediaStreamSource(stream);
-  source.connect(analyser);
+  try {
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    const source = ctx.createMediaStreamSource(stream);
+    source.connect(analyser);
 
-  const recorder = new MediaRecorder(stream, {
-    mimeType: "audio/webm;codecs=opus",
-  });
-  recorder.ondataavailable = async (e) => {
-    if (e.data.size > 0)
-      await api.recAppend(sessionId, name, await e.data.arrayBuffer());
-  };
+    const recorder = new MediaRecorder(stream, {
+      mimeType: "audio/webm;codecs=opus",
+    });
+    recorder.ondataavailable = async (e) => {
+      if (e.data.size > 0)
+        await api.recAppend(sessionId, name, await e.data.arrayBuffer());
+    };
 
-  return { stream, recorder, analyser };
+    return { stream, recorder, analyser };
+  } catch (e) {
+    // the caller never receives this stream, so only here can it be stopped
+    stream.getTracks().forEach((t) => t.stop());
+    throw e;
+  }
 }
 
 // a recorder whose source track already ended is 'inactive'; stopping it throws
@@ -215,6 +221,30 @@ export function useRecorder() {
       setCaptureMode(mode);
       setSystemError("");
       const tracks: Partial<Record<TrackName, Track>> = {};
+      // Every failure after the session began leaves through here, wherever it
+      // happened: what was opened is let go, the session is removed if main
+      // can (a folder it leaves has no meta.json, so the library skips it),
+      // and the controls unlock with the start's own error even when that
+      // cleanup fails, so the next start can try again.
+      const abandon = async (e: unknown): Promise<never> => {
+        const screen = screenRef.current;
+        screenRef.current = null;
+        tracksRef.current = {};
+        setAnalysers({});
+        const opened = [...Object.values(tracks), ...(screen ? [screen] : [])];
+        for (const t of opened) {
+          // a chunk written now would land in a session that is being removed
+          t!.recorder.ondataavailable = null;
+          t!.stream.getTracks().forEach((s) => s.stop());
+        }
+        await screen?.mixCtx?.close().catch(() => {});
+        await ctxRef.current?.close().catch(() => {});
+        ctxRef.current = null;
+        sessionRef.current = null;
+        setCaptureMode(null);
+        await api.recAbort(sessionId).catch(() => {});
+        return failed(e);
+      };
       try {
         const ctx = new AudioContext();
         ctxRef.current = ctx;
@@ -248,15 +278,7 @@ export function useRecorder() {
           }
         }
       } catch (e) {
-        Object.values(tracks).forEach((t) => {
-          t!.stream.getTracks().forEach((s) => s.stop());
-        });
-        await ctxRef.current?.close().catch(() => {});
-        ctxRef.current = null;
-        sessionRef.current = null;
-        setCaptureMode(null);
-        await api.recAbort(sessionId);
-        failed(e);
+        await abandon(e);
       }
 
       // screen capture rides along; its failure must never block the meeting audio
@@ -315,14 +337,18 @@ export function useRecorder() {
         }
       }
 
-      tracksRef.current = tracks;
-      setAnalysers({
-        mic: tracks.mic!.analyser,
-        system: tracks.system?.analyser,
-      });
+      try {
+        tracksRef.current = tracks;
+        setAnalysers({
+          mic: tracks.mic!.analyser,
+          system: tracks.system?.analyser,
+        });
 
-      Object.values(tracks).forEach((t) => t!.recorder.start(CHUNK_MS));
-      screenRef.current?.recorder.start(CHUNK_MS);
+        Object.values(tracks).forEach((t) => t!.recorder.start(CHUNK_MS));
+        screenRef.current?.recorder.start(CHUNK_MS);
+      } catch (e) {
+        await abandon(e);
+      }
       accumRef.current = 0;
       startedAtRef.current = Date.now();
       setElapsed(0);
