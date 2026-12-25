@@ -21,6 +21,7 @@ import {
   startCaptureStatusServer,
 } from "./captureStatus";
 import { DEEP_LINK_SCHEME, parseDeepLink } from "./deepLink";
+import { registerAgentIpc } from "./agentIpc";
 import { stopPhoneLink } from "./phoneIpc";
 import { themeSource, WINDOW_BG } from "../shared/appearance";
 
@@ -166,6 +167,7 @@ function createWindow(): void {
   });
 
   registerIpc(win);
+  registerAgentIpc();
   registerStoreIpc({ userDataDir: app.getPath("userData"), loadSettings, saveSettings });
   createTray(win);
   buildAppMenu(win);

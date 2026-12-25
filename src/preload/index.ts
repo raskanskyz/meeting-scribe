@@ -223,6 +223,11 @@ const api = {
     return () => ipcRenderer.removeListener("transcribe:progress", fn);
   },
 
+  agentStatus: (): Promise<{ installed: boolean }> => ipcRenderer.invoke("agent:status"),
+  /** writes the meeting-scribe-query command and its Claude Code skill */
+  agentInstall: (): Promise<{ installed: boolean; command: string; skill: string }> =>
+    ipcRenderer.invoke("agent:install"),
+
   phoneStatus: (): Promise<PhoneStatus> => ipcRenderer.invoke("phone:status"),
   /** a new pairing code; the window is kept out of screen capture while it shows */
   phonePair: (): Promise<PhonePairing> => ipcRenderer.invoke("phone:pair"),

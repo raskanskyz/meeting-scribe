@@ -122,6 +122,10 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   connections, choose Allow; the Phone group says so when they are blocked.
   `node scripts/send-capture.mjs <pairing text or @file> <audio.ogg>` plays a paired
   phone for testing.
+- **Agent access** - Settings > Shared library > Install for Claude Code writes the
+  `meeting-scribe-query` command and a skill that teaches an agent to read
+  meetings in small pieces: list or search, then a digest, then an excerpt. Every
+  answer is cut at 4,000 characters. See [docs/agent-access.md](docs/agent-access.md).
 - **Light and dark** - follows macOS by default; pick one under Settings →
   Appearance.
 - **Menu-bar app** - start/stop from the tray or ⌘R; the window can be closed
