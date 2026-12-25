@@ -451,3 +451,57 @@ test("the store list and unrelated changes come back while one bucket's keys wai
   for (let i = 0; i < 100 && (settled = await registry.state()).keyStorage.checking; i++) await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(settled.keyStorage, { mode: "encrypted", locked: false, checking: false });
 });
+
+test("a store edited while its keys were being unlocked is never opened with the old keys, and state never shows a saved row beside a finished check", async () => {
+  const t = setup();
+  const id = await t.registry.save(s3Config({ prefix: "before-edit" }), keys());
+  await t.registry.assign("library", id);
+
+  let answer;
+  let entered;
+  const inDecrypt = new Promise((r) => (entered = r));
+  const hold = new Promise((r) => (answer = r));
+  const failing = {
+    ...plainStorage,
+    decryptStringAsync: async () => (entered(), await hold, Promise.reject(new Error("cannot decrypt"))),
+  };
+  const file = path.join(t.dir, "store-keys", "keys.json");
+  const registry = createRegistry({ loadSettings: t.settings, saveSettings: async (patch) => t.setSettings(patch), vault: createVault(file, failing) });
+
+  const opening = registry.forRole("library");
+  await inDecrypt;
+  // while the answer is pending the person re-enters the keys for the same store, which edits its folder
+  await registry.save({ ...s3Config({ prefix: "after-edit" }), id }, keys());
+  answer();
+  const store = await opening;
+  const sent = server.requests.length;
+  await store.put("who", "edited");
+  assert.match(server.requests[sent], /\/after-edit\/who$/, "the store that was opened is the edited one");
+
+  // a decrypt that fails while states are being read: every state is consistent
+  const t2 = setup();
+  const id2 = await t2.registry.save(s3Config(), keys());
+  const gate = new Promise((r) => setTimeout(r, 30));
+  const reg2 = createRegistry({
+    loadSettings: t2.settings,
+    saveSettings: async (patch) => t2.setSettings(patch),
+    vault: createVault(path.join(t2.dir, "store-keys", "keys.json"), {
+      ...plainStorage,
+      decryptStringAsync: async () => (await gate, Promise.reject(new Error("cannot decrypt"))),
+    }),
+  });
+  const seen = [];
+  for (let i = 0; i < 500; i++) {
+    const st = await reg2.state();
+    seen.push(st);
+    if (!st.keyStorage.checking) break;
+    await new Promise((r) => setTimeout(r, 2));
+  }
+  for (const st of seen) {
+    const row = st.stores.find((s) => s.id === id2);
+    assert.equal(row.hasKeys, st.keyStorage.checking, "a row counts as saved only while the check is still running");
+    assert.equal(st.keyStorage.locked, !st.keyStorage.checking);
+  }
+  assert.equal(seen[0].keyStorage.checking, true);
+  assert.equal(seen.at(-1).keyStorage.checking, false);
+});

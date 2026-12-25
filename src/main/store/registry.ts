@@ -188,28 +188,36 @@ export function createRegistry(env: {
 
   return {
     async forRole(role) {
-      const s = env.loadSettings();
-      const id = role === "library" ? s.libraryStore : s.awayStore;
-      const config = s.stores.find((c) => c.id === id);
-      if (!config) return null;
-      try {
-        return guard(build(config, config.kind === "s3" ? await env.vault.get(config.id) : null));
-      } catch {
-        return null;
+      for (;;) {
+        const s = env.loadSettings();
+        const id = role === "library" ? s.libraryStore : s.awayStore;
+        const config = s.stores.find((c) => c.id === id);
+        if (!config) return null;
+        let keys: StoreKeys | null = null;
+        if (config.kind === "s3") keys = await env.vault.get(config.id);
+        // the store may have been edited, removed or reassigned while the
+        // Keychain was answering; keys read for the old one are not used
+        const now = env.loadSettings();
+        const nowId = role === "library" ? now.libraryStore : now.awayStore;
+        if (nowId !== id || JSON.stringify(now.stores.find((c) => c.id === id)) !== JSON.stringify(config)) continue;
+        try {
+          return guard(build(config, keys));
+        } catch {
+          return null;
+        }
       }
     },
 
     async state() {
       const s = env.loadSettings();
       // never waits for a Keychain answer: keys still being unlocked count as
-      // present, and keyStorage.checking says so
-      const stores = await Promise.all(
-        s.stores.map(async (c) => ({
-          ...c,
-          hasKeys: c.kind === "folder" || ["pending", "readable"].includes(await env.vault.peek(c.id)),
-        })),
-      );
-      return { stores, libraryStore: s.libraryStore, awayStore: s.awayStore, keyStorage: await env.vault.status() };
+      // present, and keyStorage.checking says so; rows and flag share one snapshot
+      const snap = await env.vault.snapshot();
+      const stores = s.stores.map((c) => ({
+        ...c,
+        hasKeys: c.kind === "folder" || ["pending", "readable"].includes(snap.keys[c.id] ?? "missing"),
+      }));
+      return { stores, libraryStore: s.libraryStore, awayStore: s.awayStore, keyStorage: snap.keyStorage };
     },
 
     save: (input, keys) =>

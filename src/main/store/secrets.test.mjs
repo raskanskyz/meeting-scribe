@@ -128,11 +128,13 @@ test("a keys file that is not ours to read is moved aside, not overwritten", asy
   assert.deepEqual(await createVault(file, fakeSafeStorage()).get("s-1"), KEYS);
 });
 
-test("the keys sit in a folder only this user can enter, and a leftover temp file does not loosen the mode", async () => {
+test("the keys sit in a folder only this user can enter, and a keys file written over a wider one is tightened", async () => {
   const file = tmpFile();
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o755 });
-  fs.writeFileSync(`${file}.tmp`, "stale", { mode: 0o644 });
-  await createVault(file, fakeSafeStorage()).set("s-1", KEYS);
+  const v = createVault(file, fakeSafeStorage());
+  await v.set("s-1", KEYS);
+  fs.chmodSync(file, 0o644);
+  await v.set("s-2", OTHER);
   assert.equal(fs.statSync(path.dirname(file)).mode & 0o777, 0o700);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 });
@@ -177,7 +179,7 @@ test("a disconnect while the same record is still being read leaves no stale ans
   await inDecrypt;
   await v.remove("s-1");
   answer();
-  await pending;
+  assert.equal(await pending, null, "a read of a disconnected store gives no keys");
   assert.equal(await v.peek("s-1"), "missing");
   assert.deepEqual(await v.status(), { mode: "none", locked: false, checking: false });
 });
@@ -193,30 +195,68 @@ test("keys entered again while the old record is still being read are not report
   await inDecrypt;
   await v.set("s-1", OTHER);
   answer();
-  assert.equal(await old, null, "the old read itself failed");
+  assert.deepEqual(await old, OTHER, "the caller of the old read is given the keys saved now, not the old record's result");
   assert.equal(await v.peek("s-1"), "readable");
   assert.deepEqual(await v.status(), { mode: "encrypted", locked: false, checking: false });
   assert.deepEqual(await v.get("s-1"), OTHER);
 });
 
+// fs.promises.rename that fails once for the keys file, as a full disk or a
+// permission error at the last step of a write would
+async function failingRename(file, body) {
+  const real = fs.promises.rename;
+  fs.promises.rename = async (from, to) => {
+    if (to === file) throw Object.assign(new Error("simulated rename failure"), { code: "EIO" });
+    return real(from, to);
+  };
+  try {
+    return await body();
+  } finally {
+    fs.promises.rename = real;
+  }
+}
+
 test("a write that fails changes nothing the vault believes is saved, and the next write starts from what is on disk", async () => {
   const file = tmpFile();
-  const ss = fakeSafeStorage();
-  const v = createVault(file, ss);
+  const v = createVault(file, fakeSafeStorage());
   await v.set("s-1", KEYS);
   await v.set("s-4", OTHER);
   const before = fs.readFileSync(file, "utf8");
-  fs.mkdirSync(`${file}.tmp`); // the temp file cannot be created: the write fails
-  await assert.rejects(v.set("s-2", OTHER));
-  assert.equal(await v.has("s-2"), false);
-  assert.equal(await v.get("s-2"), null);
-  await assert.rejects(v.remove("s-1"));
-  assert.equal(await v.has("s-1"), true);
-  assert.deepEqual(await v.get("s-1"), KEYS);
+  await failingRename(file, async () => {
+    await assert.rejects(v.set("s-2", THIRD));
+    assert.equal(await v.has("s-2"), false);
+    assert.equal(await v.get("s-2"), null);
+    await assert.rejects(v.remove("s-1"));
+    assert.equal(await v.has("s-1"), true);
+    assert.deepEqual(await v.get("s-1"), KEYS);
+  });
   assert.equal(fs.readFileSync(file, "utf8"), before);
-  fs.rmdirSync(`${file}.tmp`);
   await v.set("s-3", THIRD);
   assert.deepEqual(Object.keys(recordsOf(file)).sort(), ["s-1", "s-3", "s-4"], "the failed s-2 did not come back");
+});
+
+test("a save that fails at the last step leaves no staged credentials behind, in either storage mode", async () => {
+  for (const available of [true, false]) {
+    const file = tmpFile();
+    const v = createVault(file, fakeSafeStorage({ available }));
+    await failingRename(file, async () => {
+      await assert.rejects(v.set("s-1", KEYS));
+    });
+    const left = fs.readdirSync(path.dirname(file));
+    assert.deepEqual(left, [], `nothing is left in the keys folder (${available ? "encrypted" : "user-only"})`);
+  }
+  // and after a store was disconnected, a failed save of another leaves nothing that holds the old keys
+  const file = tmpFile();
+  const v = createVault(file, fakeSafeStorage({ available: false }));
+  await v.set("s-1", KEYS);
+  await v.remove("s-1");
+  await failingRename(file, async () => {
+    await assert.rejects(v.set("s-2", OTHER));
+  });
+  for (const name of fs.readdirSync(path.dirname(file))) {
+    const raw = fs.readFileSync(path.join(path.dirname(file), name), "utf8");
+    assert.ok(!raw.includes(Buffer.from(KEYS.secretAccessKey).toString("base64")), `${name} holds no disconnected store's keys`);
+  }
 });
 
 test("a keys file that cannot be read for now is an error, never an empty vault that a save would overwrite", async (t) => {

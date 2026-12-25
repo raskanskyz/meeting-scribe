@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { StoreKeyStorage, StoreKeys } from "../../shared/types.ts";
@@ -24,6 +25,11 @@ interface SecretsFile {
   records: Record<string, KeyRecord>;
 }
 
+export interface VaultSnapshot {
+  keyStorage: StoreKeyStorage;
+  keys: Record<string, "pending" | "readable" | "locked">;
+}
+
 export interface Vault {
   /** null when the store has no keys saved or they cannot be decrypted */
   get(storeId: string): Promise<StoreKeys | null>;
@@ -36,6 +42,8 @@ export interface Vault {
   peek(storeId: string): Promise<"missing" | "pending" | "readable" | "locked">;
   /** without waiting for the Keychain; see the implementation */
   status(): Promise<StoreKeyStorage>;
+  /** status and every store's key state from one consistent look */
+  snapshot(): Promise<VaultSnapshot>;
 }
 
 /**
@@ -109,12 +117,17 @@ export function createVault(file: string, safeStorage: SafeStorageLike): Vault {
       await fs.promises.rename(file, `${file}.unreadable-${Date.now()}`);
       unreadable = false;
     }
-    // temp file then rename: a crash never leaves a half-written keys file.
-    // chmod because a leftover temp file keeps the mode it was created with.
-    const tmp = `${file}.tmp`;
-    await fs.promises.writeFile(tmp, JSON.stringify({ version: 1, records: next } satisfies SecretsFile), { mode: 0o600 });
-    await fs.promises.chmod(tmp, 0o600);
-    await fs.promises.rename(tmp, file);
+    // A staging file with a name nothing else uses, created private and removed
+    // on any failure, so credentials are never left beside the keys file
+    // (rename is atomic: a crash never leaves a half-written keys file).
+    const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+    try {
+      await fs.promises.writeFile(tmp, JSON.stringify({ version: 1, records: next } satisfies SecretsFile), { mode: 0o600, flag: "wx" });
+      await fs.promises.rename(tmp, file);
+    } catch (e) {
+      await fs.promises.rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
   }
 
   const inTurn = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -141,8 +154,10 @@ export function createVault(file: string, safeStorage: SafeStorageLike): Vault {
           const rec = records[id];
           if (!rec) return null;
           const keys = await open(rec);
-          // a record replaced or removed while this read was waiting has its own answer
-          if (records[id] === rec) settled.set(id, keys !== null);
+          // a record replaced or removed while this read was waiting has its own
+          // answer: the caller gets that one, never keys that are no longer saved
+          if (records[id] !== rec) return records[id] ? get(id) : null;
+          settled.set(id, keys !== null);
           return keys;
         },
         () => {
@@ -155,6 +170,31 @@ export function createVault(file: string, safeStorage: SafeStorageLike): Vault {
     return r;
   }
 
+  /** Reads only what is already known, so it never waits for the Keychain, and
+   *  computes every answer from one look at the records with nothing awaited
+   *  in between: a row and the flag that says whether more may still change
+   *  can never disagree. Reads for records not yet decrypted are started. */
+  async function snapshot(): Promise<VaultSnapshot> {
+    try {
+      await load();
+    } catch {
+      return { keyStorage: { mode: "encrypted", locked: true, checking: false }, keys: {} };
+    }
+    const ids = Object.keys(records);
+    const keys: VaultSnapshot["keys"] = {};
+    for (const id of ids) keys[id] = !settled.has(id) ? "pending" : settled.get(id) ? "readable" : "locked";
+    const keyStorage: StoreKeyStorage =
+      ids.length === 0
+        ? { mode: unreadable ? "encrypted" : "none", locked: unreadable, checking: false }
+        : {
+            mode: ids.some((id) => records[id].encryption === "user-only") ? "user-only" : "encrypted",
+            locked: unreadable || ids.some((id) => keys[id] === "locked"),
+            checking: ids.some((id) => keys[id] === "pending"),
+          };
+    for (const id of ids) if (keys[id] === "pending") void get(id);
+    return { keyStorage, keys };
+  }
+
   return {
     get,
     async has(id) {
@@ -162,17 +202,7 @@ export function createVault(file: string, safeStorage: SafeStorageLike): Vault {
       return id in records;
     },
     async peek(id) {
-      try {
-        await load();
-      } catch {
-        return "locked";
-      }
-      if (!(id in records)) return "missing";
-      if (!settled.has(id)) {
-        void get(id);
-        return "pending";
-      }
-      return settled.get(id) ? "readable" : "locked";
+      return (await snapshot()).keys[id] ?? "missing";
     },
     set: (id, keys) =>
       inTurn(async () => {
@@ -201,23 +231,9 @@ export function createVault(file: string, safeStorage: SafeStorageLike): Vault {
         settled.delete(id);
         readers.delete(id);
       }),
-    /** Reads only what is already known, so it never waits for the Keychain:
-     *  `locked` reflects records whose decryption has finished, and `checking`
-     *  says some have not. Reads for the rest are started. */
+    snapshot,
     async status() {
-      try {
-        await load();
-      } catch {
-        return { mode: "encrypted", locked: true, checking: false };
-      }
-      const ids = Object.keys(records);
-      if (ids.length === 0) return { mode: unreadable ? "encrypted" : "none", locked: unreadable, checking: false };
-      for (const id of ids) if (!settled.has(id)) void get(id);
-      return {
-        mode: ids.some((id) => records[id].encryption === "user-only") ? "user-only" : "encrypted",
-        locked: unreadable || ids.some((id) => settled.get(id) === false),
-        checking: ids.some((id) => !settled.has(id)),
-      };
+      return (await snapshot()).keyStorage;
     },
   };
 }

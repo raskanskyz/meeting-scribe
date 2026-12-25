@@ -101,7 +101,11 @@ unlocked, so a lock found late appears then. Only a call that must use those key
 - a keys file that cannot be read right now (a permission or disk error) is
   treated as an error, not as an empty file: nothing is written over it, and the
   next attempt reads it again. A write reaches disk before the app counts it as
-  saved, so a failed write leaves the saved keys as they were.
+  saved, so a failed write leaves the saved keys as they were. A write is staged in a
+  private file with a name nothing else uses, which is deleted if the write fails;
+- keys read for a store that was edited, disconnected or reassigned while macOS
+  was asking are discarded, and the store is opened again from its current
+  settings and keys.
 
 A store folder or a Keychain you never use is never touched: the file is only
 read once a store is connected.
