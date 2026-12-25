@@ -6,20 +6,19 @@ export interface StoreConfig {
   id: string;
   /** what the person calls it, shown in Settings */
   name: string;
-  kind: "s3" | "folder";
-  /** folder store: absolute path of the store's root */
-  path?: string;
-  /** s3 store: https://host[:port] of the S3-compatible API */
+  /** the closed set of store kinds this version can connect */
+  kind: "s3";
+  /** https://host[:port] of the S3-compatible API */
   endpoint?: string;
   region?: string;
   bucket?: string;
-  /** s3 store: folder inside the bucket that is the store's root */
+  /** folder inside the bucket that is the store's root */
   prefix?: string;
   /** bucket in the URL path rather than the host name */
   pathStyle?: boolean;
 }
 
-/** The two access keys of an s3 store, as typed into the Connect a store form */
+/** The two access keys of a store, as typed into the Connect a store form */
 export interface StoreKeys {
   accessKeyId: string;
   secretAccessKey: string;

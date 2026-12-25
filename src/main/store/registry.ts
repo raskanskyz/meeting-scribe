@@ -7,7 +7,6 @@ import type {
   StoreState,
   StoreTestResult,
 } from "../../shared/types.ts";
-import { folderStore } from "./folderStore.ts";
 import { assertS3Target, s3Store } from "./s3Store.ts";
 import type { Vault } from "./secrets.ts";
 import { StoreError, type Store } from "./types.ts";
@@ -50,10 +49,8 @@ function guarded(store: Store, offline: () => boolean): Store {
 }
 
 function build(config: StoreConfig, keys: StoreKeys | null): Store {
-  if (config.kind === "folder") {
-    if (!config.path) throw new StoreError("failed", "Choose the folder that holds the store.");
-    return folderStore(config.path);
-  }
+  // settings.json is a file a person can edit; a kind this version does not know is no store
+  if ((config as { kind: string }).kind !== "s3") throw new StoreError("failed", "This kind of store is not supported by this version.");
   if (!config.endpoint || !config.bucket || !config.region)
     throw new StoreError("failed", "Fill in the endpoint, region and bucket.");
   if (!keys?.accessKeyId || !keys.secretAccessKey)
@@ -146,12 +143,11 @@ function tidy(c: StoreConfig): StoreConfig {
     id: c.id,
     name: c.name.trim() || "Untitled store",
     kind: c.kind,
-    path: c.kind === "folder" ? t(c.path) : undefined,
-    endpoint: c.kind === "s3" ? t(c.endpoint)?.replace(/\/+$/, "") : undefined,
-    region: c.kind === "s3" ? t(c.region) : undefined,
-    bucket: c.kind === "s3" ? t(c.bucket) : undefined,
-    prefix: c.kind === "s3" ? t(c.prefix)?.replace(/^\/+|\/+$/g, "") : undefined,
-    pathStyle: c.kind === "s3" ? !!c.pathStyle : undefined,
+    endpoint: t(c.endpoint)?.replace(/\/+$/, ""),
+    region: t(c.region),
+    bucket: t(c.bucket),
+    prefix: t(c.prefix)?.replace(/^\/+|\/+$/g, ""),
+    pathStyle: !!c.pathStyle,
   };
 }
 
@@ -212,13 +208,13 @@ export function createRegistry(env: {
         const config = s.stores.find((c) => c.id === id);
         if (!config) return null;
         let keys: StoreKeys | null = null;
-        if (config.kind === "s3") keys = await env.vault.get(config.id);
+        keys = await env.vault.get(config.id);
         // the store may have been edited, removed or reassigned while the
         // Keychain was answering; keys read for the old one are not used
         const now = env.loadSettings();
         const nowId = role === "library" ? now.libraryStore : now.awayStore;
         if (nowId !== id || JSON.stringify(now.stores.find((c) => c.id === id)) !== JSON.stringify(config)) continue;
-        if (config.kind === "s3" && keys?.target !== targetOf(config)) return null;
+        if (keys?.target !== targetOf(config)) return null;
         try {
           return guard(build(config, keys));
         } catch {
@@ -234,7 +230,7 @@ export function createRegistry(env: {
       const snap = await env.vault.snapshot();
       const stores = s.stores.map((c) => ({
         ...c,
-        hasKeys: c.kind === "folder" || ["pending", "readable"].includes(snap.keys[c.id] ?? "missing"),
+        hasKeys: ["pending", "readable"].includes(snap.keys[c.id] ?? "missing"),
       }));
       return { stores, libraryStore: s.libraryStore, awayStore: s.awayStore, keyStorage: snap.keyStorage };
     },
@@ -242,8 +238,8 @@ export function createRegistry(env: {
     async save(input, keys) {
       const id = input.id ?? newId();
       const config = tidy({ ...input, id });
-      if (config.kind === "s3") assertS3Target(config.endpoint ?? "", config.bucket ?? "", config.pathStyle);
-      const target = config.kind === "s3" ? targetOf(config) : "";
+      assertS3Target(config.endpoint ?? "", config.bucket ?? "", config.pathStyle);
+      const target = targetOf(config);
       for (;;) {
         // Keeping saved keys for a different address means unlocking them, which
         // can wait on a Keychain prompt for as long as someone leaves it open.
@@ -252,7 +248,7 @@ export function createRegistry(env: {
         const was = env.loadSettings().stores.find((c) => c.id === id);
         const stamp = `${JSON.stringify(was ?? null)}${keysEpoch}`;
         let kept: StoreKeys | null = null;
-        if (!keys && config.kind === "s3" && was?.kind === "s3" && targetOf(was) !== target) {
+        if (!keys && was && targetOf(was) !== target) {
           if (!(await env.vault.has(id))) throw new StoreError("failed", "Enter the access key ID and secret access key.");
           kept = await env.vault.get(id);
           if (!kept) throw new StoreError("failed", "The saved access keys could not be unlocked. Enter them again.");
@@ -260,18 +256,11 @@ export function createRegistry(env: {
         const saved = await inTurn(async () => {
           const s = env.loadSettings();
           const now = s.stores.find((c) => c.id === id);
-          const moves = !keys && config.kind === "s3" && now?.kind === "s3" && targetOf(now) !== target;
+          const moves = !keys && !!now && targetOf(now) !== target;
           if (moves && (!kept || stamp !== `${JSON.stringify(now ?? null)}${keysEpoch}`)) return null;
-          if (config.kind === "s3") {
-            if (keys) await setKeys(id, { ...keys, target });
-            // keys are only ever reused from a store that was already a bucket
-            else if (now?.kind !== "s3" || !(await env.vault.has(id)))
-              throw new StoreError("failed", "Enter the access key ID and secret access key.");
-            else if (moves && kept) await setKeys(id, { ...kept, target });
-          } else {
-            // a store switched to a folder has no use for the keys it had
-            await dropKeys(id);
-          }
+          if (keys) await setKeys(id, { ...keys, target });
+          else if (!now || !(await env.vault.has(id))) throw new StoreError("failed", "Enter the access key ID and secret access key.");
+          else if (moves && kept) await setKeys(id, { ...kept, target });
           const known = s.stores.some((c) => c.id === id);
           const stores = known ? s.stores.map((c) => (c.id === id ? config : c)) : [...s.stores, config];
           // the first store connected becomes the library; after that the roles

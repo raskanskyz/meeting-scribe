@@ -1,10 +1,11 @@
 # Store layout, format 1
 
 A **store** is a place outside the recordings folder where Meeting Scribe can
-keep shared files. It is either a plain **folder** (for example inside a git
-repository, a notes vault or a synced drive) or any **S3-compatible bucket**
-(Amazon S3, Cloudflare R2, Backblaze B2, Garage, MinIO and the like). The same
-layout is used on both.
+keep shared files. This version connects any **S3-compatible bucket** (Amazon
+S3, Cloudflare R2, Backblaze B2, Garage, MinIO and the like). A plain folder
+on disk, for example inside a git repository or a synced drive, is deferred:
+the store interface and the layout below do not depend on the backend, so one
+can be added later, but this version does not offer it.
 
 You connect a store under Settings → Shared library. With no store connected,
 Meeting Scribe behaves exactly as before and nothing leaves your Mac.
@@ -30,7 +31,7 @@ Meeting Scribe behaves exactly as before and nothing leaves your Mac.
       members/<writer>.json                {"id","name","appVersion","updatedAt"}; only that member writes it
 ```
 
-- `<root>` is the folder you chose, or the optional folder inside the bucket.
+- `<root>` is the bucket, or the optional folder inside it that you chose.
 - `<stem>` is `<date>_<hhmm>_<slug>_<key8>`, for example
   `2026-12-24_1000_weekly-sync_k3f9a2c1`. `key8` is the first 8 hex characters
   of the SHA-256 of the meeting key, so two captures of one meeting sort next to
@@ -73,7 +74,7 @@ bucket, turn on bucket versioning so a deletion can be undone.
 The access key ID and secret access key you type into the Connect a store form
 are sent once to the app's main process and never come back to the window. They
 are **not** in `settings.json`; that file holds only the store's name, endpoint,
-region, bucket, folder, path-style switch and which store is the library and
+region, bucket, folder inside the bucket, path-style switch and which store is the library and
 which the away-route store.
 
 The keys are kept in `store-keys/keys.json` in the app's data folder, a folder
@@ -124,8 +125,8 @@ unlocked, so a lock found late appears then. Only a call that must use those key
   edited does. To test an address other than the saved one, enter the keys; keys
   typed into the form are used for whatever address it names.
 
-A store folder or a Keychain you never use is never touched: the file is only
-read once a store is connected.
+A Keychain you never use is never touched: the keys file is only read once a
+store is connected.
 
 ## Offline mode
 
@@ -137,7 +138,7 @@ earlier.
 
 ## Key rules
 
-Keys use `/` between segments and are the same on both backends:
+Keys use `/` between segments and mean the same on every backend:
 
 - no empty, `.` or `..` segment, no leading or trailing `/`, no backslash or
   control character;
@@ -145,20 +146,12 @@ Keys use `/` between segments and are the same on both backends:
 - `list(prefix)` matches a raw string prefix (`p/a` finds `p/a` and `p/ab`),
   returns keys in ascending byte order and follows every page.
 
-A folder store never follows a symbolic link inside the folder: a key whose
-path passes through one is refused, so nothing outside the folder you chose is
-read or written. The folder you choose may itself be reached through a link.
-The check is made on each file operation, not only once before it: a listing
-checks every directory before reading it, files are opened without following a
-final link and confirmed to be the file inside the folder, and a write checks
-the directory before and after it creates its temporary file. Someone who can
-swap folders for links on your disk at exactly the wrong moment is not
-defended against; the store is meant for folders you own.
-
-A folder store keeps each key as a file, so on a case-insensitive file system
-(the macOS default) keys that differ only in case are the same file. Meeting
-Scribe's own names are lower-case apart from the writer id, so this does not
-arise in the layout above.
+The limits are those a plain file system needs (for instance 200 bytes in a
+segment, so a temporary suffix still fits in a 255-byte name), so keys stay
+legal if a folder backend is added later. That backend would also have to keep
+a key from leaving its folder through a symbolic link, and to treat keys that
+differ only in case, which the macOS default file system does not, as the same
+file; none of that is part of this version.
 
 ## Using a bucket
 
@@ -188,8 +181,8 @@ version sends to a store.
 ## Tests
 
 `npm test` runs the Signature Version 4 vectors (AWS's published test suite and
-the examples from the Amazon S3 documentation) and one contract suite against
-the folder store and against a real S3-compatible server. The test script starts
+the examples from the Amazon S3 documentation) and one contract suite, which
+every backend must pass, against a real S3-compatible server. The test script starts
 that server (`rclone serve s3`, pinned version and checksum, downloaded once
 into `~/.cache/meeting-scribe-test`) as your user on a loopback port; it needs no
 administrator rights. Set `MS_RCLONE` to use an rclone binary you already have.

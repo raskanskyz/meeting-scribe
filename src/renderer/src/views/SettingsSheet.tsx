@@ -625,8 +625,8 @@ export default function SettingsSheet({
           {group === "library" && (
             <>
               <p className="hint lede">
-                Connect a store to share meetings with other people: a folder, or any
-                S3-compatible bucket. Nothing is shared until you choose to share a
+                Connect a store to share meetings with other people: any S3-compatible
+                bucket. Nothing is shared until you choose to share a
                 meeting, and recordings stay Local by default.
               </p>
               {settings.offlineMode && (
@@ -637,7 +637,7 @@ export default function SettingsSheet({
               {stores?.keyStorage.locked && (
                 <div className="warn-banner">
                   The saved access keys could not be unlocked, which can happen after
-                  reinstalling the app. Open each bucket store with Edit and enter its keys
+                  reinstalling the app. Open each store with Edit and enter its keys
                   again.
                 </div>
               )}
@@ -658,7 +658,7 @@ export default function SettingsSheet({
                         <div className="store-main">
                           <b>{st.name}</b>
                           <span className="store-where">
-                            {st.kind === "folder" ? st.path : `${st.endpoint} / ${st.bucket}${st.prefix ? `/${st.prefix}` : ""}`}
+                            {`${st.endpoint} / ${st.bucket}${st.prefix ? `/${st.prefix}` : ""}`}
                           </span>
                         </div>
                         {st.id === stores.libraryStore && <span className="badge ok">Library</span>}

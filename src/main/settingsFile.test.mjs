@@ -24,7 +24,7 @@ const fresh = () => {
 
 test("overlapping patches all land, each merged into what the previous one wrote", async () => {
   const { file, load } = fresh();
-  const stores = [{ id: "s-1", name: "Team", kind: "folder", path: "/tmp/team" }];
+  const stores = [{ id: "s-1", name: "Team", kind: "s3", endpoint: "https://s3.eu-west-1.amazonaws.com", region: "eu-west-1", bucket: "team-library", pathStyle: false }];
   await Promise.all([
     updateSettingsFile(file, load, { stores, libraryStore: "s-1" }),
     updateSettingsFile(file, load, { offlineMode: true }),

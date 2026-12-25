@@ -13,8 +13,8 @@ export interface PutOptions {
 }
 
 /**
- * Where Meeting Scribe keeps the shared layout of docs/store.md: a plain
- * folder or any S3-compatible bucket. Keys are '/'-separated and relative to
+ * Where Meeting Scribe keeps the shared layout of docs/store.md: any
+ * S3-compatible bucket today, behind an interface other backends can fill. Keys are '/'-separated and relative to
  * the store's root. Absence is a value (null), failure is a StoreError.
  */
 export interface Store {
@@ -45,11 +45,12 @@ export class StoreError extends Error {
 }
 
 const MAX_KEY_BYTES = 1024;
-/** file systems cap a name at 255 bytes and the folder store adds a suffix
- *  while writing, so one segment stays well under that on every backend */
+/** file systems cap a name at 255 bytes and a file-backed backend adds a suffix
+ *  while writing, so one segment stays well under that: keys stay legal if
+ *  such a backend is added later */
 const MAX_SEGMENT_BYTES = 200;
 
-/** Keys that mean the same thing on a folder and in a bucket: no empty,
+/** Keys that mean the same thing in a bucket and on a file system: no empty,
  *  "." or ".." segments (so a key can never leave the store's root), no
  *  leading slash, no control characters, at most 1024 UTF-8 bytes in all and 200 in
  *  each segment. */

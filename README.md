@@ -189,7 +189,7 @@ Recording, transcription, and diarization run entirely on-device. Network is
 used only to download models from Hugging Face and, if enabled, to run AI
 polish/summaries through the CLI you picked (Claude Code or Codex) - and offline mode
 turns both off. Apart from those, nothing leaves your Mac unless you share
-through a store you connect (Settings → Shared library: a folder or an
+through a store you connect (Settings → Shared library: an
 S3-compatible bucket, see [docs/store.md](docs/store.md)). Connecting a store
 shares nothing by itself: this version only tests the connection (**Test
 connection** writes, reads, lists and deletes one small test object), and
