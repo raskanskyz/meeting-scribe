@@ -1,6 +1,6 @@
 # Meeting Scribe
 
-Local meeting recorder + transcriber for macOS. Records two tracks - your mic, and everyone else via a direct system-audio tap - then transcribes (Hebrew via [ivrit.ai](https://www.ivrit.ai/) fine-tunes, English and more via Whisper), identifies who said what, and writes a summary. Everything runs on your Mac; recordings and transcripts never leave it unless you share through a store you connect (summaries optionally go through an AI command-line tool you already use, Claude Code or Codex - or turn on offline mode and nothing touches the network at all).
+Local meeting recorder + transcriber for macOS. Records two tracks - your mic, and everyone else via a direct system-audio tap - then transcribes (Hebrew via [ivrit.ai](https://www.ivrit.ai/) fine-tunes, English and more via Whisper), identifies who said what, and writes a summary. Everything runs on your Mac; recordings and transcripts never leave it unless you share through a store you connect (summaries, and answers to questions you ask about a meeting, optionally go through an AI command-line tool you already use, Claude Code or Codex - or turn on offline mode and nothing touches the network at all).
 
 ## Screenshots
 
@@ -74,6 +74,11 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   the meeting list shows the open items of every meeting, grouped by person,
   each with a link to its meeting. Regenerating a summary keeps the ticks of
   items whose words did not change.
+- **Ask about a meeting** - a question field on the meeting page sends your
+  question and that one meeting's transcript to the same AI tool. The answer
+  links to the transcript lines it cites: press a link to see the line and play
+  from there. The question and its answer are kept in memory only, one per
+  meeting, until you quit the app.
 - **Screen context (opt-in, off by default)** - polish and summaries can also
   use up to 10 screenshots of the screen recording, taken when the picture
   changed, plus the text read from them on-device with Apple Vision. Turn it on
@@ -124,7 +129,8 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   Claude; sidecars run with `HF_HUB_OFFLINE=1`. Toggle it from the bottom of the
   sidebar or Settings > Privacy. Recordings are still saved locally; ones made
   while it is on get no polish or summary - generate them by hand later. A paired
-  phone can still send recordings: that stays on your local network.
+  phone can still send recordings: that stays on your local network. The
+  question field on a meeting page is disabled while it is on.
 - **Disk reclaim** - optionally delete raw audio once the transcript (and
   polish/summary, when enabled) is safely on disk.
 
@@ -135,7 +141,7 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   faster-whisper on CPU)
 - Xcode Command Line Tools (`xcode-select --install`) and [Homebrew](https://brew.sh) - setup.sh checks and tells you if they're missing
 - For speaker identification: a free Hugging Face account (the wizard links you through it)
-- For summaries: [Claude Code](https://claude.com/claude-code) or [Codex](https://developers.openai.com/codex/cli) CLI, signed in
+- For summaries and questions: [Claude Code](https://claude.com/claude-code) or [Codex](https://developers.openai.com/codex/cli) CLI, signed in
 - Permissions (macOS prompts on first use): microphone; Screen & System Audio Recording (system-audio tap for the meeting track, and the optional screen video); calendar
 
 ## Development
@@ -152,7 +158,7 @@ npm run package:share  # zip with DMG + INSTALL.txt for sharing with peers (unsi
 `npm test` does not run the tests under `tests/`. Run those separately:
 
 ```bash
-node tests/download.test.ts          # likewise days.test.ts, media.test.ts, openActions.test.ts, places.test.ts, screenCapture.test.ts, speakerLabel.test.ts, steps.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
+node tests/download.test.ts          # likewise ask.test.ts, days.test.ts, media.test.ts, openActions.test.ts, places.test.ts, screenCapture.test.ts, speakerLabel.test.ts, steps.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
 uv run --with numpy python tests/test_mic_speakers.py   # likewise test_mlx_vad.py
 ```
 
@@ -165,6 +171,7 @@ getUserMedia mic + system tap ──►   rec:append ──► <track>.webm
 getUserMedia screen (desktop) ──►   rec:append ──► screen.webm
                                     rec:finish  ─────────────►   python/transcribe.py (whisper + swift/diarize-sidecar)
                                                 └────────────►   claude / codex exec … (polish + summary)
+a question on a meeting page ───►   ask:question ────────────►   claude / codex exec … (that meeting's transcript + the question)
                                     calendar:upcoming ────────►  swift/calendar-sidecar  (EventKit)
                                     (BlackHole route only)
                                     multi-out + output switch ►  swift/audio-sidecar     (CoreAudio)
@@ -194,7 +201,7 @@ Each recording is a folder in the recordings directory (Settings → Storage):
 - **Player shows 00:00/00:00 after recording** - the transcription model isn't downloaded yet; grab it under Settings → Transcription models. No audio is lost.
 - **BlackHole missing after install (BlackHole route only)** - the audio system caches devices; `sudo killall coreaudiod` (setup.sh and the in-app installer do this for you).
 - **"CLI not found" for Claude Code or Codex** - Settings → Polish and summaries lists what was found. The app probes PATH, common install dirs and a login shell; after installing, hit _Check again_ (it also re-checks when the window regains focus), or set the binary path by hand.
-- **Installed but polish or summary fails** - installed does not mean signed in. Use _Test_ in Settings to send a tiny prompt and see the tool's own error, then run `claude` or `codex login` in a terminal. A wrong model name shows up the same way; leave the model empty for Codex to use its default.
+- **Installed but polish, a summary or a question fails** - installed does not mean signed in. Use _Test_ in Settings to send a tiny prompt and see the tool's own error, then run `claude` or `codex login` in a terminal. A wrong model name shows up the same way; leave the model empty for Codex to use its default.
 - **Screenshots with Codex** - screen context sends screenshots to Codex as attached images (`codex exec --image`), the same opt-in as for Claude Code.
 
 ## Privacy
@@ -212,6 +219,13 @@ connected nothing is ever sent there, and offline mode stops every store call
 too. The store's access keys are kept in a separate file that is encrypted with
 the macOS Keychain; if that is not possible Settings says so and the keys are
 kept in a file only your macOS user can read.
+
+**Asking about a meeting** sends your question and that one meeting's transcript
+(speaker names, times and text, plus its title and date) to the CLI you picked -
+when you press Ask, never before, and never another meeting. Screenshots are not
+sent with a question, also when screen context is on. The app keeps the question
+and the answer in memory only; the AI tool may keep its own history of what it
+was sent. In offline mode the field is disabled and nothing is sent.
 
 **Screen context is the exception to "transcript only".** If you enable it, the
 screenshots (JPEG, up to 1280 px wide) and the text recognized in them are sent
