@@ -1,3 +1,6 @@
+import com.android.build.api.artifact.SingleArtifact
+import javax.xml.parsers.DocumentBuilderFactory
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -38,6 +41,61 @@ android {
         resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/**", "META-INF/DEPENDENCIES")
     }
     testOptions { unitTests.isReturnDefaultValues = true }
+}
+
+/**
+ * Fails the build when the merged manifest's ACCESS_LOCAL_NETWORK declaration does not match its targetSdk.
+ * Android 17 grants local-network access implicitly to apps targeting 36 or lower, but withholds that grant
+ * from one that declares the permission, so every connection to the Mac on the home Wi-Fi times out.
+ * From targetSdk 37 the permission must be declared and asked for (PairScreen asks), so the line goes back then.
+ * Reads the merged manifest so a library that adds the permission is caught too.
+ */
+abstract class CheckLocalNetworkPermission : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val mergedManifest: RegularFileProperty
+
+    @get:OutputFile
+    abstract val result: RegularFileProperty
+
+    @TaskAction
+    fun check() {
+        val android = "http://schemas.android.com/apk/res/android"
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val doc = factory.newDocumentBuilder().parse(mergedManifest.get().asFile)
+        val usesSdk = doc.getElementsByTagName("uses-sdk").item(0) as? org.w3c.dom.Element
+            ?: throw GradleException("The merged manifest has no uses-sdk element to read targetSdkVersion from.")
+        val targetSdk = usesSdk.getAttributeNS(android, "targetSdkVersion").toInt()
+        val declared = listOf("uses-permission", "uses-permission-sdk-23").any { tag ->
+            val nodes = doc.getElementsByTagName(tag)
+            (0 until nodes.length).any { i ->
+                (nodes.item(i) as org.w3c.dom.Element).getAttributeNS(android, "name") == "android.permission.ACCESS_LOCAL_NETWORK"
+            }
+        }
+        if (targetSdk < 37 && declared) throw GradleException(
+            "targetSdk $targetSdk declares android.permission.ACCESS_LOCAL_NETWORK. Android 17 then withholds the implicit " +
+                "local-network grant and the phone cannot reach the Mac on Wi-Fi. Remove the uses-permission line, or move targetSdk to 37.",
+        )
+        if (targetSdk >= 37 && !declared) throw GradleException(
+            "targetSdk $targetSdk does not declare android.permission.ACCESS_LOCAL_NETWORK. Android 17 blocks the local network " +
+                "for this target unless the permission is declared and granted; add the uses-permission line back.",
+        )
+        result.get().asFile.writeText("targetSdk=$targetSdk declared=$declared\n")
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val name = variant.name.replaceFirstChar { it.uppercase() }
+        val checkTask = tasks.register<CheckLocalNetworkPermission>("check${name}LocalNetworkPermission") {
+            group = "verification"
+            description = "Checks the ${variant.name} manifest declares ACCESS_LOCAL_NETWORK exactly when targetSdk is 37 or higher."
+            mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+            result.set(layout.buildDirectory.file("intermediates/local-network-check/${variant.name}.txt"))
+        }
+        // On assemble too, so install-android.sh can never put such a build on a phone.
+        tasks.matching { it.name == "assemble$name" || it.name == "check" }.configureEach { dependsOn(checkTask) }
+    }
 }
 
 dependencies {

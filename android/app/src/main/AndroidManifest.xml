@@ -11,8 +11,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
-    <!-- Android 17 gates local-network traffic behind this runtime permission; older versions ignore it. -->
-    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- No ACCESS_LOCAL_NETWORK while targetSdk is below 37: declaring it makes Android 17 withhold the
+         implicit local-network grant, and every connection to the Mac on the home Wi-Fi times out.
+         The build fails on a mismatch either way (CheckLocalNetworkPermission in app/build.gradle.kts). -->
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="true" />

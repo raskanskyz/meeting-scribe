@@ -73,6 +73,9 @@ screen. It carries no place or account.
 
 Sends run through WorkManager: on Stop, when Wi-Fi comes up, on every app open, and with backoff
 while the Mac is away. On a build that targets Android 17 the app asks for `ACCESS_LOCAL_NETWORK` once, right after pairing.
+While the app targets API 36 its manifest must not declare that permission: Android 17 gives target-36 apps local-network
+access implicitly but withholds it from one that declares the permission, and every send to the Mac times out. Every build
+checks its merged manifest and fails on a mismatch either way, so moving `targetSdk` to 37 means adding the line back.
 
 ## The Ogg file
 
@@ -89,6 +92,7 @@ capture the app never closed; its unit tests use real muxer files, one cut by a 
 cd android
 ./gradlew testDebugUnitTest                # JVM: OggScan, recorder, age, pairing, TLS pinning, sender, the Mac's description format
 ./gradlew connectedDebugAndroidTest        # emulator or phone: MediaCodec pipeline, kill, service, screens, share
+./gradlew check                            # also checks each variant's manifest against its targetSdk (runs on assemble too)
 node tools/mac-receiver.mjs --dir /tmp/mac --host 10.0.2.2 --port 47999   # the Mac's real receiver, for the journey test
 ```
 
