@@ -451,6 +451,16 @@ export interface IngestResult {
   error?: string;
 }
 
+export interface PhoneAwayRoute {
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+  pathStyle: boolean;
+  accessKeyId: string;
+  secretAccessKey: string;
+}
+
 /** What Settings, Phone shows about phones paired with this Mac. */
 export interface PhoneStatus {
   /** the receiver accepts connections from phones */
@@ -462,6 +472,8 @@ export interface PhoneStatus {
   firewall: "permitted" | "blocked" | "unknown";
   devices: PhoneDeviceInfo[];
   pickup: { enabled: boolean; folder: string };
+  unknownInboxDevices: string[];
+  inboxError: string | null;
 }
 
 export interface PhoneDeviceInfo {

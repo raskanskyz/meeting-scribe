@@ -7,6 +7,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { DEFAULT_PHONE_NAME } from "./phoneState.ts";
 import type { Ack, PhoneSecrets, PhoneStore } from "./phoneState.ts";
+import type { PhoneAwayRoute } from "../shared/types.ts";
 
 /**
  * The HTTPS listener a paired phone sends its recordings to. A capture is two
@@ -43,6 +44,7 @@ export interface ReceiverOptions {
   ingest: PhoneIngest;
   /** shown to the phone in hello, with the addresses it can try next time */
   macInfo: () => { name: string; addrs: string[] };
+  awayRoute?: () => Promise<PhoneAwayRoute | null | undefined>;
   /** a device or its ack changed; the window refreshes its list */
   onChange?: () => void;
   now?: () => number;
@@ -241,7 +243,8 @@ export function createReceiver(opts: ReceiverOptions): Receiver {
       await store.touch(device.id, given || undefined);
       opts.onChange?.();
       const info = opts.macInfo();
-      return reply(res, 200, { v: 1, name: info.name, addrs: info.addrs, device: device.id });
+      const awayRoute = opts.awayRoute ? await opts.awayRoute() : undefined;
+      return reply(res, 200, { v: 1, name: info.name, addrs: info.addrs, device: device.id, ...(awayRoute === undefined ? {} : { awayRoute }) });
     }
 
     const m = CAPTURE_PATH.exec(url.pathname);

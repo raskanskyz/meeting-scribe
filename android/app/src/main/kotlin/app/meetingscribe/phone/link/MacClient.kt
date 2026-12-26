@@ -17,7 +17,7 @@ sealed interface Ack {
 class NotPairedException : IOException("The Mac does not know this phone")
 
 /** Speaks the phone link to one Mac over HTTPS, pinned to its certificate, with the phone's token. */
-class MacClient(private val pairing: Pairing, private val connectTimeoutMs: Int = 3_000, private val readTimeoutMs: Int = 120_000) {
+class MacClient(private val pairing: Pairing, private val connectTimeoutMs: Int = 3_000, private val readTimeoutMs: Int = 120_000, private val onAwayRoute: (AwayRoute?) -> Unit = {}) {
     private val tls = PinnedTls(pairing.certSha256)
 
     /**
@@ -29,7 +29,14 @@ class MacClient(private val pairing: Pairing, private val connectTimeoutMs: Int 
         open(address, "GET", "/v1/hello", timeoutMs, readTimeoutMs = HELLO_READ_MS).let { c ->
             try {
                 when (c.responseCode) {
-                    200 -> true
+                    200 -> {
+                        val body = runCatching { JSONObject(c.inputStream.bufferedReader().use { it.readText() }) }.getOrNull()
+                        if (body?.has("awayRoute") == true) {
+                            if (body.isNull("awayRoute")) onAwayRoute(null)
+                            else body.optJSONObject("awayRoute")?.let { AwayRoute.parse(it)?.let(onAwayRoute) }
+                        }
+                        true
+                    }
                     401, 403 -> throw NotPairedException()
                     else -> false
                 }

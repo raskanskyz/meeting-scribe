@@ -1,8 +1,8 @@
 # Meeting Scribe for Android
 
 A recorder and uploader. The phone only holds the raw audio; the Mac transcribes it.
-Nothing here transcribes, summarises or stores anything in a cloud store, and the app
-needs no app store: it installs over USB.
+Nothing here transcribes or summarises. The optional away route stores encrypted audio in a
+bucket you choose until the Mac receives it. The app needs no app store: it installs over USB.
 
 - Kotlin and Jetpack Compose, minimum Android 10 (API 29), screens Record, Recordings and Pair in the Mac app's Paper look.
 - **Record** starts a microphone foreground service from the visible app (partial wake lock,
@@ -19,6 +19,7 @@ needs no app store: it installs over USB.
   and sent straight to the Mac over HTTPS. The transport refuses any file that does not start with the age header.
 - One status line per recording: Waiting for your Mac, Sending to your Mac, On your Mac.
   The phone deletes its audio when the Mac says ingested, and keeps it with the reason when it says rejected.
+- **Away route** is off until you configure it on the Mac. When the Mac is unreachable for two minutes after Stop, or the phone is off Wi-Fi, the phone can upload encrypted audio to the inbox. The Mac imports it and writes an acknowledgement before the phone deletes its copy; transcription runs on the Mac. Use mobile data is on by default and can be turned off on Pair; Upload now starts a user-initiated transfer on Android 14 and later.
 - **Share file** hands `MeetingScribe_<start>.ogg` (start in UTC, `yyyyMMdd'T'HHmmss'Z'`) to the share sheet.
   The Mac imports files with that name from its Downloads folder.
 
@@ -68,8 +69,7 @@ ingests once. The decrypted meta holds `v`, `captureId`, `startedAt`, `durationS
 `appVersion`, `sampleRate`, `codec`, `container`, `bitrate`, `gaps` `interrupted` (true when the app
 was killed and the recording was finished on the next launch) and `title` when the person typed one on the Record
 screen. It carries no place or account.
-`hello` also sends the phone's model in `X-Device-Name`. The Mac side is `src/main/phone*.ts`; this
-app follows it.
+`hello` also sends the phone's model in `X-Device-Name`. When configured, its response carries the away-route address and separate inbox-only phone key over the pinned connection; a change or removal reaches the phone on its next direct connection. The Android Keystore protects that route on the phone. The Mac side is `src/main/phone*.ts`; this app follows it.
 
 Sends run through WorkManager: on Stop, when Wi-Fi comes up, on every app open, and with backoff
 while the Mac is away. On a build that targets Android 17 the app asks for `ACCESS_LOCAL_NETWORK` once, right after pairing.

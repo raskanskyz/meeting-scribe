@@ -34,7 +34,7 @@ That's the whole install. The script installs the system dependencies, builds th
 
 ## Phone
 
-An Android companion lives under [android/](android/README.md): it records on the phone and sends the audio, age-encrypted, to this Mac over your Wi-Fi (the Mac side is the Settings, Phone link). Transcription stays on the Mac. Install it from this folder with `./scripts/install-android.sh` (USB debugging on, no app store involved).
+An Android companion lives under [android/](android/README.md): it records on the phone and sends the audio, age-encrypted, to this Mac over Wi-Fi. An optional away route can use a store you connect when the Mac cannot be reached; no store is needed for direct transfer. Transcription stays on the Mac. Install it from this folder with `./scripts/install-android.sh` (USB debugging on, no app store involved).
 
 ## What setup.sh installs
 
@@ -136,6 +136,7 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   connections, choose Allow; the Phone group says so when they are blocked.
   `node scripts/send-capture.mjs <pairing text or @file> <audio.ogg>` plays a paired
   phone for testing.
+- **Phone away route** - Settings → Phone can optionally connect an S3-compatible inbox and a separate phone key limited to `inbox/`. The Mac gives that route to the phone over the paired link. If the Mac is unreachable for two minutes after Stop, or the phone is off Wi-Fi, the phone can upload age-encrypted audio and metadata. The Mac polls while running and online, imports and acknowledges the capture, removes the encrypted uploads, and transcribes locally. The phone keeps its audio until that acknowledgement. Use mobile data is on by default and can be switched off on the phone. Turning the route off reaches the phone on its next direct connection, so it may use the previous route until then.
 - **Agent access** - Settings > Shared library > Install for Claude Code writes the
   `meeting-scribe-query` command and a skill that teaches an agent to read
   meetings in small pieces: list or search, then a digest, then an excerpt. Every
@@ -149,7 +150,7 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   Claude; sidecars run with `HF_HUB_OFFLINE=1`. Toggle it from the bottom of the
   sidebar or Settings > Privacy. Recordings are still saved locally; ones made
   while it is on get no polish or summary - generate them by hand later. A paired
-  phone can still send recordings: that stays on your local network. The
+  phone can still send recordings directly on your local network. This Mac makes no store calls in Offline mode; a phone away from the Mac may still use an earlier away-route configuration until it reconnects and receives the change. The
   question field on a meeting page is disabled while it is on.
 - **Disk reclaim** - optionally delete raw audio once the transcript (and
   polish/summary, when enabled) is safely on disk.
@@ -270,7 +271,7 @@ for this Mac, and a phone checks the Mac's certificate fingerprint from the pair
 code before it sends anything. The keys, the certificate and the token hashes sit
 in the app's data folder (owner-only files). The pairing window is excluded from
 screen capture and hides the code after a minute. The app does not advertise itself
-on the network. Unpairing the last phone closes the listener.
+on the network. Unpairing the last phone closes the listener. If you enable the away route, encrypted audio and metadata go to the store you chose using a separate phone key. The Mac's phone-key record is protected like other store keys; the phone protects its copy with Android Keystore. Store operators can see object names and sizes. Anyone able to write an inbox acknowledgement can make the phone delete its local audio before import, so use a trusted store and restrict acknowledgement writes where possible. Voiceprints never leave the Mac.
 
 ## License
 

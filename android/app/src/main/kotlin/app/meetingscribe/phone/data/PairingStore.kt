@@ -5,6 +5,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import app.meetingscribe.phone.link.Pairing
+import app.meetingscribe.phone.link.AwayRoute
+import org.json.JSONObject
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -17,14 +19,18 @@ interface PairingStore {
     fun save(pairing: Pairing)
     fun clear()
     var lastAddress: String?
+    var awayRoute: AwayRoute?
+    var useMobileData: Boolean
 }
 
 class MemoryPairingStore : PairingStore {
     private var pairing: Pairing? = null
     override var lastAddress: String? = null
+    override var awayRoute: AwayRoute? = null
+    override var useMobileData: Boolean = true
     override fun load() = pairing
-    override fun save(pairing: Pairing) { this.pairing = pairing }
-    override fun clear() { pairing = null; lastAddress = null }
+    override fun save(pairing: Pairing) { this.pairing = pairing; lastAddress = null; awayRoute = null }
+    override fun clear() { pairing = null; lastAddress = null; awayRoute = null; useMobileData = true }
 }
 
 /** The pairing sealed with a Keystore key that never leaves the phone, in app-private storage. */
@@ -35,10 +41,21 @@ class KeystorePairingStore(context: Context) : PairingStore {
         get() = prefs.getString("last", null)
         set(v) { prefs.edit().putString("last", v).apply() }
 
+    override var awayRoute: AwayRoute?
+        get() = prefs.getString("away", null)?.let { runCatching { AwayRoute.parse(JSONObject(open(it))) }.getOrNull() }
+        set(value) {
+            if (value == null) prefs.edit().remove("away").apply()
+            else prefs.edit().putString("away", seal(value.toJson().toString())).apply()
+        }
+
+    override var useMobileData: Boolean
+        get() = prefs.getBoolean("mobile", true)
+        set(value) { prefs.edit().putBoolean("mobile", value).apply() }
+
     override fun load(): Pairing? = prefs.getString("sealed", null)?.let { runCatching { Pairing.parse(open(it)) }.getOrNull() }
 
     override fun save(pairing: Pairing) {
-        prefs.edit().putString("sealed", seal(pairing.encode())).remove("last").apply()
+        prefs.edit().putString("sealed", seal(pairing.encode())).remove("last").remove("away").apply()
     }
 
     override fun clear() { prefs.edit().clear().apply() }

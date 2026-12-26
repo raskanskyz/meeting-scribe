@@ -236,6 +236,9 @@ const api = {
   phoneUnpair: (id: string): Promise<void> => ipcRenderer.invoke("phone:unpair", id),
   phoneSetPickup: (on: boolean): Promise<void> =>
     ipcRenderer.invoke("phone:setPickup", on),
+  phoneSaveAwayRoute: (id: string, keys: StoreKeys): Promise<void> =>
+    ipcRenderer.invoke("phone:saveAwayRoute", id, keys),
+  phoneDisableAwayRoute: (): Promise<void> => ipcRenderer.invoke("phone:disableAwayRoute"),
   /** a phone was paired, unpaired or heard from */
   onPhoneChanged: (cb: () => void): (() => void) => {
     const fn = () => cb();

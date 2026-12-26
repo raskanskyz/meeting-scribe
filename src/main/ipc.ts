@@ -23,6 +23,7 @@ import { fetchAt, fetchUpcoming } from "./calendar";
 import { createLinker, viewSegments } from "./share/linking";
 import { eventAround, ingestAudio, keyOfEvent } from "./ingest";
 import { registerPhoneIpc } from "./phoneIpc";
+import { storeRegistry } from "./store/ipc";
 import {
   ensureMultiOutput,
   getOutputVolume,
@@ -652,6 +653,21 @@ export function registerIpc(win: BrowserWindow): void {
   registerPhoneIpc({
     win,
     ingest: (req) => ingestAudio(req, ingestDeps()),
+    awayStore: async () => loadSettings().offlineMode ? null : (await storeRegistry()?.forRole("away")) ?? null,
+    awayRoute: async () => {
+      const registry = storeRegistry();
+      return registry ? registry.phoneRoute() : undefined;
+    },
+    saveAwayRoute: async (id, keys) => {
+      const registry = storeRegistry();
+      if (!registry) throw new Error("Store settings are not ready.");
+      await registry.savePhoneRoute(id, keys);
+    },
+    disableAwayRoute: async () => {
+      const registry = storeRegistry();
+      if (!registry) throw new Error("Store settings are not ready.");
+      await registry.assign("away", "");
+    },
     restoreProtection: () => {
       if (!win.isDestroyed())
         win.setContentProtection(loadSettings().hideFromCapture !== false);

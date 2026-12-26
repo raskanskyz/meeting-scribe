@@ -5,9 +5,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +45,7 @@ fun PairScreen(graph: Graph, onPaired: () -> Unit) {
     var pairing by remember { mutableStateOf(graph.pairingStore.load()) }
     var pasted by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var useMobileData by remember { mutableStateOf(graph.pairingStore.useMobileData) }
 
     // Android 17 apps that target it must be granted ACCESS_LOCAL_NETWORK to reach the Mac; ask once, right after pairing.
     val localNetwork = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onPaired() }
@@ -63,12 +68,16 @@ fun PairScreen(graph: Graph, onPaired: () -> Unit) {
         else error = "The camera is needed to scan. You can also paste the code text below."
     }
 
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Pair with your Mac", style = MaterialTheme.typography.headlineMedium)
         val p = pairing
         if (p != null) {
             Text("Paired with ${p.macName}", modifier = Modifier.testTag("paired-name"), style = MaterialTheme.typography.titleMedium)
-            Text("Recordings go straight to it over your Wi-Fi once you press Stop.", color = paper.dim, style = MaterialTheme.typography.bodyMedium)
+            Text("Recordings go straight to it over your Wi-Fi once you press Stop. An optional away route can be set on your Mac.", color = paper.dim, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Use mobile data", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Switch(checked = useMobileData, onCheckedChange = { useMobileData = it; graph.pairingStore.useMobileData = it }, modifier = Modifier.testTag("mobile-data"))
+            }
             OutlinedButton(
                 onClick = { graph.pairingStore.clear(); pairing = null }, shape = RoundedCornerShape(5.dp),
                 modifier = Modifier.testTag("unpair"),

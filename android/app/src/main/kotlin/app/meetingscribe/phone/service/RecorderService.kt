@@ -74,6 +74,7 @@ class RecorderService : Service() {
             _status.value = Status(null, 0)
             graph.refresh()
             SendScheduler.enqueue(applicationContext)
+            SendScheduler.enqueueAwayDelay(applicationContext)
             wakeLock?.let { if (it.isHeld) it.release() }
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()

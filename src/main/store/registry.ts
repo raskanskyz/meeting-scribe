@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type {
   Settings,
+  PhoneAwayRoute,
   StoreConfig,
   StoreKeys,
   StoreRole,
@@ -168,6 +169,8 @@ export interface StoreRegistry {
   save(config: Omit<StoreConfig, "id"> & { id?: string }, keys?: StoreKeys): Promise<string>;
   remove(id: string): Promise<void>;
   assign(role: StoreRole, id: string): Promise<void>;
+  savePhoneRoute(id: string, keys: StoreKeys): Promise<void>;
+  phoneRoute(): Promise<PhoneAwayRoute | null | undefined>;
   /** keys omitted: use the ones saved for config.id. The role is the part of
    *  the store the test stays inside (the Shared library form tests "library"). */
   test(config: StoreConfig, keys?: StoreKeys, role?: StoreRole): Promise<StoreTestResult>;
@@ -277,6 +280,7 @@ export function createRegistry(env: {
       inTurn(async () => {
         const s = env.loadSettings();
         await dropKeys(id);
+        await dropKeys(`phone:${id}`);
         await env.saveSettings({
           stores: s.stores.filter((c) => c.id !== id),
           libraryStore: s.libraryStore === id ? "" : s.libraryStore,
@@ -290,6 +294,48 @@ export function createRegistry(env: {
         if (id !== "" && !s.stores.some((c) => c.id === id)) throw new StoreError("failed", "That store is not connected.");
         await env.saveSettings(role === "library" ? { libraryStore: id } : { awayStore: id });
       }),
+
+    async savePhoneRoute(id, keys) {
+      const accessKeyId = keys.accessKeyId.trim();
+      if (!accessKeyId || !keys.secretAccessKey)
+        throw new StoreError("failed", "Choose a connected store and enter the phone's inbox key.");
+      for (;;) {
+        const before = env.loadSettings();
+        const config = before.stores.find((c) => c.id === id);
+        if (!config) throw new StoreError("failed", "Choose a connected store and enter the phone's inbox key.");
+        const stamp = `${JSON.stringify(config)}${before.libraryStore}${keysEpoch}`;
+        const macKeys = await Promise.all([...new Set([id, before.libraryStore].filter(Boolean))].map((storeId) => env.vault.get(storeId)));
+        const saved = await inTurn(async () => {
+          const current = env.loadSettings();
+          if (`${JSON.stringify(current.stores.find((c) => c.id === id))}${current.libraryStore}${keysEpoch}` !== stamp) return false;
+          if (macKeys.some((key) => !key))
+            throw new StoreError("failed", "Unlock the Mac and library store keys before setting a phone key.");
+          if (macKeys.some((key) => key?.accessKeyId === accessKeyId))
+            throw new StoreError("failed", "The phone needs a separate inbox-only key, not a Mac or library key.");
+          await setKeys(`phone:${id}`, { accessKeyId, secretAccessKey: keys.secretAccessKey, target: targetOf(config) });
+          await env.saveSettings({ awayStore: id });
+          return true;
+        });
+        if (saved) return;
+      }
+    },
+
+    async phoneRoute() {
+      const before = env.loadSettings();
+      if (before.offlineMode) return null;
+      const config = before.stores.find((c) => c.id === before.awayStore);
+      if (!config || !config.endpoint || !config.region || !config.bucket) return null;
+      const epoch = keysEpoch;
+      const state = await env.vault.peek(`phone:${config.id}`);
+      if (state === "pending" || state === "locked") return undefined;
+      const keys = await env.vault.get(`phone:${config.id}`);
+      const after = env.loadSettings();
+      if (keysEpoch !== epoch) return undefined;
+      if (after.offlineMode || after.awayStore !== config.id ||
+          JSON.stringify(after.stores.find((c) => c.id === config.id)) !== JSON.stringify(config) ||
+          keys?.target !== targetOf(config)) return null;
+      return { endpoint: config.endpoint, region: config.region, bucket: config.bucket, prefix: config.prefix ?? "", pathStyle: !!config.pathStyle, accessKeyId: keys.accessKeyId, secretAccessKey: keys.secretAccessKey };
+    },
 
     async test(config, keys, role = "library") {
       if (offline()) return { ok: false, error: OFFLINE_MESSAGE };

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import Toggle from "./Toggle";
-import type { PhonePairing, PhoneStatus } from "../../../shared/types";
+import ConnectStoreForm from "./ConnectStoreForm";
+import type { PhonePairing, PhoneStatus, StoreState } from "../../../shared/types";
 
 /** the code is on screen this long; the window is hidden from capture meanwhile */
 export const PAIRING_SHOWN_SEC = 60;
@@ -22,10 +23,22 @@ export default function PhoneSettings() {
   const [left, setLeft] = useState(0);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [stores, setStores] = useState<StoreState | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [awayId, setAwayId] = useState("");
+  const [phoneAccessKey, setPhoneAccessKey] = useState("");
+  const [phoneSecret, setPhoneSecret] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [awayError, setAwayError] = useState("");
   const codeRef = useRef<PhonePairing | null>(null);
   codeRef.current = code;
 
-  const refresh = useCallback(() => api.phoneStatus().then(setStatus), []);
+  const refresh = useCallback(async () => {
+    const [phone, storeState, settings] = await Promise.all([api.phoneStatus(), api.storeState(), api.getSettings()]);
+    setStatus(phone);
+    setStores(storeState);
+    setOffline(settings.offlineMode);
+  }, []);
   useEffect(() => {
     void refresh();
     const off = api.onPhoneChanged(() => void refresh());
@@ -95,10 +108,15 @@ export default function PhoneSettings() {
         Record on your Android phone with the Meeting Scribe phone app. When you
         stop, the phone sends the recording straight to this Mac over your Wi-Fi
         and this Mac transcribes it. The recording is encrypted on the phone
-        and never leaves your network, so this also works in Offline mode.
+        and stays on your network unless you turn on the optional away route below.
+        Direct transfer also works in Offline mode.
       </p>
 
       {status?.error && <div className="warn-banner">{status.error}</div>}
+      {status?.inboxError && <div className="warn-banner">Away route: {status.inboxError}</div>}
+      {!!status?.unknownInboxDevices.length && (
+        <div className="warn-banner">The away route has uploads from unknown phones: {status.unknownInboxDevices.join(", ")}. They were not imported.</div>
+      )}
       {status?.firewall === "blocked" && (
         <div className="warn-banner">
           macOS is blocking incoming connections to Meeting Scribe, so your
@@ -189,6 +207,39 @@ export default function PhoneSettings() {
             </div>
           ))
         )}
+      </div>
+
+      <div className="field">
+        <label>Away route</label>
+        <p className="hint">Optional. If your Mac cannot be reached, the phone can send encrypted audio through a store. Your Mac still transcribes it. Changes reach the phone on its next direct connection; until then it may keep using its previous route.</p>
+        {offline && <p className="hint">Offline mode is on. This Mac does not contact stores.</p>}
+        <p className="hint">{stores?.awayStore ? `On: ${stores.stores.find((s) => s.id === stores.awayStore)?.name ?? "connected store"}` : "Off"}</p>
+        <label htmlFor="away-store">Store</label>
+        <select id="away-store" value={awayId} onChange={(e) => setAwayId(e.target.value)}>
+          <option value="">Choose a store</option>
+          {stores?.stores.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+        <button onClick={() => setConnecting((v) => !v)}>{connecting ? "Cancel" : "Connect a store"}</button>
+        {connecting && <ConnectStoreForm role="away" offline={offline} onSaved={(state) => { setStores(state); setConnecting(false); }} onCancel={() => setConnecting(false)} />}
+        <label htmlFor="away-access">Phone access key ID</label>
+        <input id="away-access" value={phoneAccessKey} autoComplete="off" onChange={(e) => setPhoneAccessKey(e.target.value)} />
+        <label htmlFor="away-secret">Phone secret access key</label>
+        <input id="away-secret" type="password" value={phoneSecret} autoComplete="off" onChange={(e) => setPhoneSecret(e.target.value)} />
+        <p className="hint">Use a separate key with read and list access to inbox/. Where possible, allow it to write only encrypted audio and metadata, not acknowledgements. A forged acknowledgement can delete the phone's copy before import.</p>
+        <div className="row">
+          <button disabled={!awayId || !phoneAccessKey.trim() || !phoneSecret} onClick={async () => {
+            setAwayError("");
+            try {
+              await api.phoneSaveAwayRoute(awayId, { accessKeyId: phoneAccessKey, secretAccessKey: phoneSecret });
+              setPhoneAccessKey(""); setPhoneSecret(""); await refresh();
+            } catch (e) {
+              const message = e instanceof Error ? e.message : String(e);
+              setAwayError(message.replace(/^Error invoking remote method '[^']+': (?:\w+Error: )?/, ""));
+            }
+          }}>{stores?.awayStore ? "Save phone key" : "Turn on away route"}</button>
+          {stores?.awayStore && <button onClick={async () => { await api.phoneDisableAwayRoute(); await refresh(); }}>Turn off</button>}
+        </div>
+        {awayError && <div className="warn-banner" role="alert">{awayError}</div>}
       </div>
 
       <div className="field">

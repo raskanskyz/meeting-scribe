@@ -8,13 +8,15 @@ import { createSelfSigned, fingerprintOfPem } from "./phoneCert.ts";
 import { firewallStateFor, type FirewallState } from "./phoneFirewall.ts";
 import { startPickup, type Pickup } from "./phonePickup.ts";
 import { createReceiver, sweepStaging, type PhoneIngest, type Receiver } from "./phoneReceiver.ts";
+import { createPhoneInbox } from "./phoneInbox.ts";
+import type { Store } from "./store/types.ts";
 import {
   newToken,
   PENDING_TTL_MS,
   PhoneStore,
   type PhoneSecrets,
 } from "./phoneState.ts";
-import type { PhoneStatus } from "../shared/types";
+import type { PhoneAwayRoute, PhoneStatus } from "../shared/types";
 
 /**
  * Pairing and receiving, as one object the app starts with the window: it
@@ -82,6 +84,8 @@ export interface PhoneLinkDeps {
    *  never asked. */
   portOverride?: number;
   bindHost?: string;
+  awayStore?: () => Promise<Store | null>;
+  awayRoute?: () => Promise<PhoneAwayRoute | null | undefined>;
 }
 
 export interface PhoneLink {
@@ -126,6 +130,29 @@ export function createPhoneLink(deps: PhoneLinkDeps): PhoneLink {
   const now = deps.now ?? Date.now;
   const store = new PhoneStore(deps.dir, now);
   const staging = path.join(deps.dir, "incoming");
+  const unknownDevices = new Set<string>();
+  let inboxError: string | null = null;
+  const inbox = createPhoneInbox({
+    store: deps.awayStore ?? (async () => null),
+    phones: store,
+    secrets: () => store.secrets(),
+    ingest: deps.ingest,
+    stagingDir: path.join(deps.dir, "inbox-staging"),
+    unknownDevice: (id) => {
+      if (!unknownDevices.has(id) && unknownDevices.size < 100) {
+        unknownDevices.add(id);
+        deps.onChange();
+      }
+    },
+    changed: deps.onChange,
+    onError: (message) => {
+      if (inboxError !== message) {
+        inboxError = message;
+        deps.onChange();
+      }
+    },
+    now,
+  });
   let receiver: Receiver | null = null;
   let port: number | null = null;
   let error: string | null = null;
@@ -175,6 +202,7 @@ export function createPhoneLink(deps: PhoneLinkDeps): PhoneLink {
             return { name: i.name, addrs: localAddresses() };
           },
           onChange: deps.onChange,
+          awayRoute: deps.awayRoute,
           now,
         });
         port = await r.listen(deps.portOverride ?? (await store.port()), deps.bindHost);
@@ -235,6 +263,7 @@ export function createPhoneLink(deps: PhoneLinkDeps): PhoneLink {
       lastInfo = await deps.mac();
       lastPickup = await store.pickup();
       await sync();
+      inbox.start();
       deps.onChange();
     },
 
@@ -297,11 +326,14 @@ export function createPhoneLink(deps: PhoneLinkDeps): PhoneLink {
           lastSeenAt: d.lastSeenAt ?? null,
         })),
         pickup: { enabled: !!pick?.enabled, folder: deps.downloadsDir },
+        unknownInboxDevices: [...unknownDevices],
+        inboxError,
       };
     },
 
     async stop() {
       clearTimeout(timer);
+      await inbox.stop();
       pickup?.stop();
       pickup = null;
       await receiver?.close();

@@ -7,7 +7,7 @@ on disk, for example inside a git repository or a synced drive, is deferred:
 the store interface and the layout below do not depend on the backend, so one
 can be added later, but this version does not offer it.
 
-You connect a store under Settings → Shared library. With no store connected,
+You connect a store under Settings → Shared library or Settings → Phone → Away route. With no store connected,
 Meeting Scribe behaves exactly as before and nothing leaves your Mac.
 
 ## Layout
@@ -50,7 +50,7 @@ Meeting Scribe behaves exactly as before and nothing leaves your Mac.
 
 Which of these objects exist depends on the features in use: the library
 objects are written when a meeting is shared (see Sharing meetings below); the
-inbox objects are written by the phone feature that builds on it.
+inbox objects are written by the optional phone away route.
 
 ## One writer per object
 
@@ -69,6 +69,14 @@ two parties could want the same name, the writer's id is part of the name.
 Any member key can overwrite or delete any library object. If a team shares a
 bucket, turn on bucket versioning so a deletion can be undone.
 
+## Phone away route
+
+In Settings → Phone → Away route, select a connected store or connect one, and enter a separate phone key limited to `inbox/`. The app gives the phone this route over its pinned direct connection, not in the pairing code. The route starts off. A change or removal reaches the phone on its next direct connection; until then it may still use its previous route. A provider that cannot restrict a key to the inbox prefix needs a separate bucket. The scope is configured at the provider, not enforced by Meeting Scribe.
+
+The phone trusts acknowledgement objects in the inbox. Someone who can write `ack.json` can forge an acknowledgement and make the phone delete its local audio without the Mac importing it. Where the provider supports object-level policies, restrict the phone key's writes to `audio.ogg.age` and `meta.json.age`, while allowing it to read acknowledgements. Otherwise, use a store and inbox key you trust.
+
+When the Mac has not answered for two minutes after Stop, or the phone is off Wi-Fi, the phone writes age-encrypted audio, then age-encrypted metadata. The Mac polls every minute while running with Offline mode off, imports completed captures once, writes an acknowledgement and deletes the encrypted objects. Unknown device IDs are ignored and shown in Phone settings. The phone retains its audio until an `ingested` acknowledgement. Offline mode makes no store calls from the Mac; a phone that has not reconnected can retain its prior route.
+
 ## How the keys are kept
 
 The access key ID and secret access key you type into the Connect a store form
@@ -79,8 +87,7 @@ which the away-route store.
 
 The keys are kept in `store-keys/keys.json` in the app's data folder, a folder
 only your macOS user can enter, and the file is rewritten as mode 0600 each time.
-Each store has its own record in it, so saving, replacing or disconnecting one
-store never changes another store's record. They are encrypted with Electron's
+Each store has its own record in it, and a separate record holds its phone inbox key, so saving, replacing or disconnecting one store never changes another store's record. The Android app keeps its copy under an Android Keystore key. On the Mac, the records are encrypted with Electron's
 `safeStorage` (the macOS Keychain), using its nonblocking calls: Meeting Scribe
 is not code-signed by Apple, so after reinstalling it macOS asks for the login
 keychain password before it hands the Keychain key to the new build (the check

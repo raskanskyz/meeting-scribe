@@ -21,6 +21,7 @@ data class Recording(
     val startedAtMs: Long,
     val state: State,
     val durationMs: Long = 0,
+    val stoppedAtMs: Long? = null,
     val gaps: List<Gap> = emptyList(),
     val rejectedReason: String? = null,
     /** Finished by the next launch after the app was killed, not by Stop. */
@@ -33,6 +34,7 @@ data class Recording(
         .put("startedAtMs", startedAtMs)
         .put("state", state.name)
         .put("durationMs", durationMs)
+        .apply { stoppedAtMs?.let { put("stoppedAtMs", it) } }
         .put("gaps", JSONArray(gaps.map { JSONObject().put("atMs", it.atMs).put("lengthMs", it.lengthMs).put("reason", it.reason) }))
         .put("interrupted", interrupted)
         .apply { rejectedReason?.let { put("rejectedReason", it) }; title?.let { put("title", it) } }
@@ -60,6 +62,7 @@ data class Recording(
             startedAtMs = o.getLong("startedAtMs"),
             state = State.valueOf(o.getString("state")),
             durationMs = o.optLong("durationMs"),
+            stoppedAtMs = if (o.has("stoppedAtMs")) o.optLong("stoppedAtMs") else null,
             gaps = o.optJSONArray("gaps")?.let { a ->
                 (0 until a.length()).map { i -> a.getJSONObject(i).let { Gap(it.getLong("atMs"), it.getLong("lengthMs"), it.getString("reason")) } }
             } ?: emptyList(),

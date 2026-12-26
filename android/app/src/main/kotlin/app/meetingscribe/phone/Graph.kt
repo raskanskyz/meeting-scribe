@@ -8,6 +8,7 @@ import app.meetingscribe.phone.data.KeystorePairingStore
 import app.meetingscribe.phone.data.PairingStore
 import app.meetingscribe.phone.data.Recording
 import app.meetingscribe.phone.data.RecordingRepository
+import app.meetingscribe.phone.data.SendNetwork
 import app.meetingscribe.phone.link.MacClient
 import app.meetingscribe.phone.link.MacLocator
 import app.meetingscribe.phone.link.Pairing
@@ -47,7 +48,16 @@ class Graph(context: Context) {
         scratch = app.cacheDir.resolve("send"),
         appVersion = BuildConfig.VERSION_NAME,
         locatorFor = { pairing, client -> locator(pairing, client) },
+        clientFor = { pairing -> MacClient(pairing, onAwayRoute = { route -> pairingStore.awayRoute = route }) },
         onChange = ::refresh,
+        network = {
+            val cm = app.getSystemService(ConnectivityManager::class.java)
+            val active = cm.activeNetwork
+            val cap = cm.getNetworkCapabilities(active)
+            val wifi = cap?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            SendNetwork(wifi = wifi, mobile = cap?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true,
+                wifiSocketFactory = if (wifi) active?.socketFactory else null)
+        },
     )
 
     private fun locator(pairing: Pairing, client: MacClient) = MacLocator(

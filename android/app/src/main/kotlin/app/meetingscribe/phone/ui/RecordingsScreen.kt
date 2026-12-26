@@ -19,6 +19,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -28,6 +31,7 @@ import app.meetingscribe.phone.ShareFile
 import app.meetingscribe.phone.data.Recording
 import app.meetingscribe.phone.data.State
 import app.meetingscribe.phone.work.SendScheduler
+import app.meetingscribe.phone.work.UploadNowService
 import kotlinx.coroutines.delay
 
 @Composable
@@ -54,6 +58,7 @@ fun RecordingsScreen(graph: Graph) {
 private fun RecordingRow(graph: Graph, r: Recording, paired: Boolean) {
     val paper = LocalPaper.current
     val context = LocalContext.current
+    var uploadError by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().testTag("row-${r.id}")
             .then(Modifier.padding(0.dp)),
@@ -77,10 +82,14 @@ private fun RecordingRow(graph: Graph, r: Recording, paired: Boolean) {
             }
             if (r.state == State.WAITING) {
                 TextButton(onClick = { SendScheduler.enqueue(context) }) { Text("Try again") }
+                if (graph.pairingStore.awayRoute != null) {
+                    TextButton(onClick = { uploadError = !UploadNowService.enqueue(context, r.id) }, modifier = Modifier.testTag("upload-now-${r.id}")) { Text("Upload now") }
+                }
             }
             if (r.state == State.INGESTED || r.state == State.REJECTED) {
                 TextButton(onClick = { graph.repo.delete(r.id); graph.refresh() }, modifier = Modifier.testTag("delete-${r.id}").offset(x = (-12).dp)) { Text("Remove") }
             }
         }
+        if (uploadError) Text("Android could not start the upload. Try again.", color = paper.accent, style = MaterialTheme.typography.bodyMedium)
     }
 }
