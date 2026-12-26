@@ -68,7 +68,7 @@ export default function ShareControl({ rec, onMoved, onChanged }: Props) {
     <section className="share" aria-label="Sharing">
       <div className="share-row">
         <span className="share-h">Sharing</span>
-        <div className="seg" role="group" aria-label="Share this meeting as">
+        <div className="share-mode" role="group" aria-label="Share this meeting as">
           {(["local", "both", "shared"] as const).map((m) => (
             <button
               key={m}
