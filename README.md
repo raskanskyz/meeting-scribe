@@ -171,6 +171,7 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
 npm run dev          # hot-reload dev app
 npm run typecheck
 npm test             # main-process tests (src/main/**/*.test.mjs, node --test); the store tests also start a local S3-compatible server (rclone, downloaded once)
+npm run test:renderer # build and check transcript layout in an isolated Electron window
 npm run pack         # sidecars + electron-builder .app under dist.noindex/ (.noindex keeps build copies out of Spotlight)
 npm run install:app  # pack + reinstall to /Applications
 npm run package:share  # zip with DMG + INSTALL.txt for sharing with peers (unsigned, no notarization)
