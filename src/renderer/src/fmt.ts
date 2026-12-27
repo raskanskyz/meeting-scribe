@@ -22,32 +22,6 @@ export function fmtTs(sec: number): string {
   return `${h ? `${p(h)}:` : ""}${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
 }
 
-/** human description of a transcription phase (shared by Library + Details) */
-export function phaseLabel(p: {
-  phase?: string;
-  pct?: number;
-  track?: string;
-}): string {
-  switch (p.phase) {
-    case "downloading":
-      return `Downloading model - ${p.pct ?? 0}%`;
-    case "loading":
-      return "Loading model…";
-    case "transcribing":
-      return `Transcribing ${p.track ?? ""} - ${p.pct ?? 0}%`;
-    case "diarizing":
-      return `Identifying speakers - ${p.pct ?? 0}%`;
-    case "merging":
-      return "Merging speakers…";
-    case "linting":
-      return "Polishing transcript…";
-    case "summarizing":
-      return "Generating summary…";
-    default:
-      return "";
-  }
-}
-
 /** display name for an ISO language code ("he" → "Hebrew") */
 const displayNames = new Intl.DisplayNames([navigator.language], {
   type: "language",

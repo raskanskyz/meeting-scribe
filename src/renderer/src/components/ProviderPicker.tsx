@@ -8,9 +8,10 @@ interface Props {
 }
 
 /**
- * Which AI command-line tool does polish and summaries: a card per supported
- * tool (installed ones selectable, missing ones disabled with an install link),
- * a re-check, and a Test button, because installed does not mean signed in.
+ * Which AI command-line tool does polish, summaries and answers: a card per
+ * supported tool (installed ones selectable, missing ones disabled with an
+ * install link), a re-check, and a Test button, because installed does not
+ * mean signed in.
  */
 export default function ProviderPicker({ settings, patch }: Props) {
   const [list, setList] = useState<ProviderInfo[] | null>(null)

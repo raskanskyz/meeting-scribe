@@ -7,10 +7,22 @@ import Foundation
 
 let args = CommandLine.arguments
 var withinHours = 24.0
+// --from/--to (ISO 8601) read a past or future range instead of the next
+// --within-hours; the importer asks which meeting an audio file began in
+var rangeFrom: Date? = nil
+var rangeTo: Date? = nil
+let rangeParser = ISO8601DateFormatter()
+rangeParser.formatOptions = [.withInternetDateTime]
 var i = 1
 while i < args.count {
   if args[i] == "--within-hours", i + 1 < args.count {
     withinHours = Double(args[i + 1]) ?? 24.0
+    i += 2
+  } else if args[i] == "--from", i + 1 < args.count {
+    rangeFrom = rangeParser.date(from: args[i + 1])
+    i += 2
+  } else if args[i] == "--to", i + 1 < args.count {
+    rangeTo = rangeParser.date(from: args[i + 1])
     i += 2
   } else {
     i += 1
@@ -79,9 +91,10 @@ store.refreshSourcesIfNecessary()
 let calendars = store.calendars(for: .event)
 
 let now = Date()
-let end = now.addingTimeInterval(withinHours * 3600)
+let windowStart = rangeFrom ?? now
+let windowEnd = rangeTo ?? now.addingTimeInterval(withinHours * 3600)
 let predicate = store.predicateForEvents(
-  withStart: now, end: end, calendars: calendars.isEmpty ? nil : calendars)
+  withStart: windowStart, end: windowEnd, calendars: calendars.isEmpty ? nil : calendars)
 let events = store.events(matching: predicate)
 
 var out: [[String: Any]] = []
@@ -108,6 +121,7 @@ for e in events {
     "myStatus": myStatus,
     "attendees": attendees
   ]
+  if let ext = e.calendarItemExternalIdentifier, !ext.isEmpty { dict["externalId"] = ext }
   if let loc = e.location, !loc.isEmpty { dict["location"] = loc }
   if let notes = e.notes, !notes.isEmpty { dict["notes"] = String(notes.prefix(2000)) }
   if let url = e.url?.absoluteString { dict["url"] = url }

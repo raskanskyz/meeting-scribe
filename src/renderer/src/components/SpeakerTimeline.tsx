@@ -12,7 +12,10 @@ import TimelineOverview from "./TimelineOverview";
 import type { SpeakerInfo, TranscriptSegment } from "../../../shared/types";
 
 export interface Lane {
+  /** the speaker as the transcript stores it */
   name: string;
+  /** the name on screen: a whole track reads as that track */
+  label: string;
   /** seconds of speech */
   total: number;
   /** runs of consecutive segments by this speaker */
@@ -32,6 +35,8 @@ interface Props {
   onFollow: (on: boolean) => void;
   /** renames every diarization cluster shown in this lane */
   onRename: (clusters: string[], name: string) => void;
+  /** someone else's meeting: names show but cannot be changed */
+  readOnly?: boolean;
 }
 
 const covers = (s: TranscriptSegment, t: number) => s.start <= t && t < s.end;
@@ -48,6 +53,7 @@ export default function SpeakerTimeline({
   follow,
   onFollow,
   onRename,
+  readOnly,
 }: Props) {
   const [edit, setEdit] = useState<{ lane: string; value: string } | null>(
     null,
@@ -139,7 +145,9 @@ export default function SpeakerTimeline({
   const commit = (l: Lane) => {
     const name = edit?.value.trim();
     setEdit(null);
-    if (name && name !== l.name) onRename(clustersOf(l), name);
+    // the label is only how a whole track reads: saving it would name a voice "Mic"
+    if (name && name !== l.name && name !== l.label)
+      onRename(clustersOf(l), name);
   };
 
   const factor = duration / view.span;
@@ -217,7 +225,7 @@ export default function SpeakerTimeline({
                     }}
                     onBlur={() => setEdit(null)}
                   />
-                ) : clusters.length ? (
+                ) : clusters.length && !readOnly ? (
                   <button
                     className={matched ? "tl-name" : "tl-name unnamed"}
                     title={
@@ -225,15 +233,15 @@ export default function SpeakerTimeline({
                         ? "Recognized by voice. Click to rename"
                         : "Click to name this speaker (remembered by voice)"
                     }
-                    onClick={() => setEdit({ lane: l.name, value: l.name })}
+                    onClick={() => setEdit({ lane: l.name, value: l.label })}
                   >
                     <span className="tl-dot" />
-                    <span className="tl-name-text">{l.name}</span>
+                    <span className="tl-name-text">{l.label}</span>
                   </button>
                 ) : (
-                  <span className="tl-name" title={l.name}>
+                  <span className="tl-name" title={l.label}>
                     <span className="tl-dot" />
-                    <span className="tl-name-text">{l.name}</span>
+                    <span className="tl-name-text">{l.label}</span>
                   </span>
                 )}
                 <span className="tl-stats">

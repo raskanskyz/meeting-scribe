@@ -14,9 +14,17 @@ Commands:
   download   --repo <hf-repo> --dest <dir>
   transcribe --dir <recording-dir> --model-dir <dir> --language <code>
              [--diarize-cache <dir>] [--voiceprints <path>] [--match-threshold <0-1>]
+             [--reuse-live]   take text live.py made during the call (mlx engine only)
+  reidentify --dir <recording-dir> [--voiceprints <path>] [--match-threshold <0-1>]
+             [--owner <name>]   re-name speakers from speakers.json; no audio
+  normalize  --in <audio-file> --out <dir>/mic.webm
+             outside audio -> the recording folder's Opus track; prints {type:"normalized"}
+The transcribe and reidentify commands take [--room-mic] for audio the owner's Mac
+did not capture: speech no voiceprint names gets a numbered speaker, never --owner.
 """
 import argparse
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -69,6 +77,86 @@ def emit(**kw):
     with _emit_lock:
         sys.stdout.write(line)
         sys.stdout.flush()
+
+
+def cmd_normalize(src: str, dest: str):
+    """Write `dest` (a WebM holding one Opus track) from any audio PyAV decodes.
+
+    Ogg or WebM Opus is remuxed packet by packet with no re-encoding, so a phone's
+    file costs no quality and no time. Anything else is decoded and encoded to
+    Opus mono at 32 kbps - no ffmpeg binary, PyAV carries libopus. The file is
+    written under a temporary name and renamed, so a crash never leaves a
+    half-written mic.webm that open_tracks would treat as a recording.
+
+    A file cut off mid-way (a phone killed while recording) keeps everything
+    before the cut: both paths stop at the first read error instead of failing."""
+    import av
+
+    out_path = Path(dest)
+    part = out_path.with_name(out_path.name + ".part")
+    try:
+        inp = av.open(src)
+    except Exception as e:
+        raise ValueError(f"not an audio file Meeting Scribe can read ({type(e).__name__})") from e
+    try:
+        if not inp.streams.audio:
+            raise ValueError("the file has no audio track")
+        ist = inp.streams.audio[0]
+        opus = ist.codec_context.name == "opus"
+        container = set(inp.format.name.split(","))
+        remux = opus and bool(container & {"ogg", "webm", "matroska"})
+        out = av.open(str(part), "w", format="webm")
+        try:
+            seconds = _remux_opus(inp, ist, out) if remux else _encode_opus(inp, ist, out)
+        finally:
+            out.close()
+    finally:
+        inp.close()
+    if seconds <= 0:
+        part.unlink(missing_ok=True)
+        raise ValueError("the file holds no audio that could be read")
+    os.replace(part, out_path)
+    emit(type="normalized", durationSec=round(seconds, 3), remuxed=remux)
+
+
+def _remux_opus(inp, ist, out) -> float:
+    import av
+
+    ost = out.add_stream_from_template(ist)
+    end = 0.0
+    try:
+        for pkt in inp.demux(ist):
+            if pkt.dts is None:  # the demuxer's flush packet
+                continue
+            pkt.stream = ost
+            out.mux(pkt)
+            if pkt.duration is not None and pkt.pts is not None:
+                end = max(end, float((pkt.pts + pkt.duration) * pkt.time_base))
+    except av.error.FFmpegError as e:
+        emit(type="log", message=f"normalize: input ends early ({type(e).__name__}); kept what was read")
+    return end
+
+
+def _encode_opus(inp, ist, out) -> float:
+    import av
+
+    rate = 48000
+    ost = out.add_stream("libopus", rate=rate, layout="mono")
+    ost.bit_rate = 32000
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=rate)
+    samples = 0
+    try:
+        for frame in inp.decode(ist):
+            for r in resampler.resample(frame):
+                samples += r.samples
+                out.mux(ost.encode(r))
+    except av.error.FFmpegError as e:
+        emit(type="log", message=f"normalize: input ends early ({type(e).__name__}); kept what was read")
+    for r in resampler.resample(None):
+        samples += r.samples
+        out.mux(ost.encode(r))
+    out.mux(ost.encode(None))
+    return samples / rate
 
 
 def cmd_download(repo: str, dest: str):
@@ -659,16 +747,71 @@ def cosine(a, b) -> float:
     return float(np.dot(a, b) / (na * nb)) if na and nb else 0.0
 
 
-def transcribe_tracks_mlx(model_dir: str, language: str, tracks):
-    """Batch transcription on the Apple GPU (mlx-whisper) for Re-transcribe."""
+SAMPLE_RATE = 16000
+LIVE_FILE = "live.jsonl"
+
+
+def transcribe_span(samples, start: int, model_dir: str, language: str):
+    """One VAD speech span -> kept segments on the track's timeline. `samples` is
+    the span's own audio and `start` its first sample on the track. The one call
+    both the batch step and the in-call sidecar make, so text made during the
+    call is text the batch step would have made."""
     import mlx_whisper
+
+    offset = start / SAMPLE_RATE
+    result = mlx_whisper.transcribe(
+        samples, path_or_hf_repo=model_dir,
+        language=None if language == "auto" else language, fp16=True, verbose=False,
+    )
+    segs = []
+    for s in result.get("segments", []):
+        text = collapse_runs((s.get("text") or "").strip())
+        if text and seg_ok(s):
+            segs.append({"start": offset + s["start"], "end": offset + s["end"], "text": text})
+    return segs
+
+
+def span_sha(samples) -> str:
+    """Identity of a span's samples: what lets text made during the call stand in
+    for a transcribe call after Stop only when both heard the same samples."""
+    import numpy as np
+
+    return hashlib.sha256(np.ascontiguousarray(samples, dtype=np.float32).tobytes()).hexdigest()
+
+
+def span_key(track: str, start: int, end: int, sha: str, model_dir: str, language: str):
+    return (track, start, end, sha, Path(model_dir).name, language)
+
+
+def read_live(rec_dir: str) -> dict:
+    """Transcribed spans in live.jsonl, by span_key. A line cut off by a crash or
+    a kill is skipped; whatever cannot be matched is simply transcribed again."""
+    found = {}
+    try:
+        lines = (Path(rec_dir) / LIVE_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        try:
+            r = json.loads(line)
+            found[(r["track"], r["start"], r["end"], r["sha"], r["model"], r["language"])] = r["segs"]
+        except (ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
+def transcribe_tracks_mlx(model_dir: str, language: str, tracks, live=None):
+    """Batch transcription on the Apple GPU (mlx-whisper).
+
+    live: read_live() of the recording, passed only for the transcription that
+    follows Stop. A span found there is not transcribed again."""
     from faster_whisper.audio import decode_audio
     from faster_whisper.vad import get_speech_timestamps
 
-    lang = None if language == "auto" else language
     by_track = {}
+    reused = total = 0
     for track, (path, _) in tracks.items():
-        audio = decode_audio(str(path), sampling_rate=16000)
+        audio = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
         # Whisper decodes silence into filler ("Thank you." every 30s window),
         # and on large-v3-turbo no_speech_prob stays ~0 so seg_ok can't catch
         # it. Transcribe each VAD speech span on its own instead. Not stitched
@@ -678,18 +821,21 @@ def transcribe_tracks_mlx(model_dir: str, language: str, tracks):
         # decodes the gaps.
         segs = []
         for span in get_speech_timestamps(audio):
-            offset = span["start"] / 16000
-            result = mlx_whisper.transcribe(
-                audio[span["start"]:span["end"]], path_or_hf_repo=model_dir,
-                language=lang, fp16=True, verbose=False,
-            )
-            for s in result.get("segments", []):
-                text = collapse_runs((s.get("text") or "").strip())
-                if text and seg_ok(s):
-                    segs.append({"start": offset + s["start"], "end": offset + s["end"],
-                                 "text": text})
+            total += 1
+            samples = audio[span["start"]:span["end"]]
+            found = None
+            if live:
+                found = live.get(span_key(
+                    track, span["start"], span["end"], span_sha(samples), model_dir, language))
+            if found is None:
+                found = transcribe_span(samples, span["start"], model_dir, language)
+            else:
+                reused += 1
+            segs.extend(dict(x) for x in found)
         by_track[track] = segs
         emit(type="progress", track=track, pct=100)
+    if live:
+        emit(type="log", message=f"reused {reused} of {total} speech stretches transcribed during the call")
     return by_track
 
 
@@ -700,9 +846,12 @@ SYSTEM_FALLBACK = "Speaker 900"
 MIC_FALLBACK = "Speaker 901"
 
 
-def open_tracks(rec_dir: str, owner=None):
+def open_tracks(rec_dir: str, owner=None, room_mic=False):
+    """room_mic: the mic audio is not the owner's own mic (a phone, a shared file),
+    so speech no voiceprint names must not fall back to the owner's name."""
     tracks = {}
-    for track, speaker in (("mic", owner or MIC_FALLBACK), ("system", SYSTEM_FALLBACK)):
+    mic_label = MIC_FALLBACK if room_mic else owner or MIC_FALLBACK
+    for track, speaker in (("mic", mic_label), ("system", SYSTEM_FALLBACK)):
         p = Path(rec_dir) / f"{track}.webm"
         if p.exists() and p.stat().st_size > 0:
             tracks[track] = (p, speaker)
@@ -710,7 +859,7 @@ def open_tracks(rec_dir: str, owner=None):
 
 
 def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
-             match_threshold, diar_job=None, asr=None, owner=None):
+             match_threshold, diar_job=None, asr=None, owner=None, room_mic=False):
     """Diarize, suppress bleed, name speakers and write the transcript files.
 
     asr: {"engine": ..., "model": ...} recorded in meta.json so a stored
@@ -783,7 +932,8 @@ def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
                     by_track["mic"], mic_names, mic_chips = mic_speakers(
                         tracks["mic"][0], by_track["mic"], by_track["system"],
                         dict(zip(labels, embeddings)), diarize_cache, voiceprints,
-                        match_threshold, allowed, len(speakers_out), owner)
+                        match_threshold, allowed, len(speakers_out),
+                        None if room_mic else owner)
                     cluster_names.update(mic_names)
                     speakers_out += mic_chips
                 except Exception as e:
@@ -864,15 +1014,120 @@ def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
     )
 
 
+def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MATCH_THRESHOLD,
+               owner: str | None = None, room_mic: bool = False) -> dict:
+    """Re-run speaker naming for a saved recording from the embeddings in speakers.json.
+
+    Uses today's voiceprints and owner setting, and the meeting's invitees plus the
+    owner as the roster. No audio is read: only the speaker fields of
+    transcript.json, transcript.md and meta.json (plus speakers.json's chips)
+    change, so polish edits to the text stay. Returns {"changed", "speakers"}."""
+    rec = Path(rec_dir)
+    segs = json.loads((rec / "transcript.json").read_text())
+    chips_path, meta_path = rec / "speakers.json", rec / "meta.json"
+    chips = json.loads(chips_path.read_text()) if chips_path.exists() else []
+    meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    voiceprints = {}
+    if voiceprints_path and Path(voiceprints_path).exists():
+        voiceprints = json.loads(Path(voiceprints_path).read_text())
+
+    allowed, invitees = None, meta.get("invitees") or []
+    if invitees and voiceprints:
+        allowed = roster_allowed(invitees, voiceprints, owner)
+
+    # Segments of a merged cluster carry a cluster id other than the chip's, so
+    # they find their chip by current name, preferring the same track's chip.
+    def chip_for(seg):
+        same = [c for c in chips if c["name"] == seg["speaker"]]
+        for c in same:
+            if c["cluster"] == seg.get("cluster"):
+                return c
+        track = str(seg.get("cluster", "")).startswith("mic:")
+        for c in same:
+            if c["cluster"].startswith("mic:") == track:
+                return c
+        return same[0] if same else None
+
+    keyed = [chip_for(seg) for seg in segs]
+    talk = {}
+    for seg, chip in zip(segs, keyed):
+        if chip is not None:
+            talk[chip["cluster"]] = talk.get(chip["cluster"], 0.0) + seg["end"] - seg["start"]
+
+    new_name = {}  # chip cluster -> (name, matched)
+    for want_mic in (False, True):
+        group = [c for c in chips if c["cluster"] in talk
+                 and c["cluster"].startswith("mic:") == want_mic and c.get("embedding")]
+        named = name_clusters([c["cluster"] for c in group],
+                              {c["cluster"]: c["embedding"] for c in group},
+                              voiceprints, threshold, allowed)
+        for c in group:
+            name, matched = named[c["cluster"]]
+            # a hand-typed name the voiceprints no longer reproduce stays
+            if not matched and c["matched"] and not PLACEHOLDER.match(c["name"]) \
+                    and c["name"] not in ("Me", "Them"):
+                name, matched = c["name"], True
+            new_name[c["cluster"]] = (name, matched)
+        if want_mic and owner and not room_mic:
+            names = {new_name[c["cluster"]][0].casefold() for c in group}
+            unnamed = [c["cluster"] for c in group if not new_name[c["cluster"]][1]]
+            if group and owner.casefold() not in names and unnamed:
+                top = max(unnamed, key=lambda k: talk[k])
+                new_name[top] = (owner, True)
+
+    # identities: one per chip, else one per leftover label (call-audio fallbacks)
+    ident = []
+    for seg, chip in zip(segs, keyed):
+        if chip is not None and chip["cluster"] in new_name:
+            ident.append(("chip", chip["cluster"]))
+        elif owner and not room_mic and (seg.get("cluster") == "mic" or seg["speaker"] == "Me"):
+            ident.append(("name", owner))
+        else:
+            ident.append(("raw", seg["speaker"]))
+    label, placeholders = {}, 0
+    for kind, key in ident:
+        if (kind, key) in label:
+            continue
+        name, matched = new_name[key] if kind == "chip" else (key, not PLACEHOLDER.match(key))
+        if not matched:
+            placeholders += 1
+            name = f"Speaker {placeholders}"
+        label[(kind, key)] = name
+
+    new_speakers = [label[i] for i in ident]
+    changed = new_speakers != [seg["speaker"] for seg in segs]
+    roster = list(dict.fromkeys(new_speakers))
+    if changed:
+        for seg, name in zip(segs, new_speakers):
+            seg["speaker"] = name
+        (rec / "transcript.json").write_text(
+            json.dumps(segs, ensure_ascii=False, indent=1), encoding="utf-8")
+        (rec / "transcript.md").write_text(
+            transcript_md(meta, rec.name, segs), encoding="utf-8")
+        meta["speakers"], meta["attendees"] = roster, len(roster)
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        for c in chips:
+            if ("chip", c["cluster"]) in label:
+                c["name"] = label[("chip", c["cluster"])]
+                c["matched"] = new_name[c["cluster"]][1]
+        chips = [c for c in chips if c["name"] in roster]
+        if chips:
+            chips_path.write_text(json.dumps(chips, ensure_ascii=False), encoding="utf-8")
+        else:
+            chips_path.unlink(missing_ok=True)
+    return {"changed": changed, "speakers": roster}
+
+
 def cmd_transcribe(rec_dir: str, model_dir: str, language: str, engine: str = "faster-whisper",
                    diarize_cache: str | None = None, voiceprints_path: str | None = None,
-                   match_threshold: float = MATCH_THRESHOLD, owner: str | None = None):
+                   match_threshold: float = MATCH_THRESHOLD, owner: str | None = None,
+                   room_mic: bool = False, reuse_live: bool = False):
     marker = "weights.safetensors" if engine == "mlx" else "model.bin"
     if not (Path(model_dir) / marker).exists():
         emit(type="error", message=f"model not downloaded: {model_dir}")
         sys.exit(2)
 
-    tracks = open_tracks(rec_dir, owner)
+    tracks = open_tracks(rec_dir, owner, room_mic)
     if not tracks:
         emit(type="error", message="no audio tracks found")
         sys.exit(2)
@@ -893,7 +1148,8 @@ def cmd_transcribe(rec_dir: str, model_dir: str, language: str, engine: str = "f
     emit(type="phase", phase="loading")
     if engine == "mlx":
         emit(type="phase", phase="transcribing")
-        by_track = transcribe_tracks_mlx(model_dir, language, tracks)
+        by_track = transcribe_tracks_mlx(
+            model_dir, language, tracks, read_live(rec_dir) if reuse_live else None)
     else:
         from faster_whisper import WhisperModel
 
@@ -905,7 +1161,9 @@ def cmd_transcribe(rec_dir: str, model_dir: str, language: str, engine: str = "f
         }
 
     finalize(rec_dir, by_track, tracks, diarize_cache, voiceprints_path, match_threshold,
-             diar_job, asr=asr_info(engine, model_dir), owner=owner)
+             diar_job, asr=asr_info(engine, model_dir), owner=owner, room_mic=room_mic)
+    # in-call text is consumed once; a later Re-transcribe starts from the audio
+    (Path(rec_dir) / LIVE_FILE).unlink(missing_ok=True)
 
 
 def asr_info(engine: str, model_dir: str) -> dict:
@@ -931,15 +1189,34 @@ def main():
     t.add_argument("--voiceprints", default=None)
     t.add_argument("--match-threshold", type=float, default=MATCH_THRESHOLD)
     t.add_argument("--owner", default=None)
+    t.add_argument("--room-mic", action="store_true")
+    t.add_argument("--reuse-live", action="store_true")
+
+    n = sub.add_parser("normalize")
+    n.add_argument("--in", dest="src", required=True)
+    n.add_argument("--out", required=True)
+
+    r = sub.add_parser("reidentify")
+    r.add_argument("--dir", required=True)
+    r.add_argument("--voiceprints", default=None)
+    r.add_argument("--match-threshold", type=float, default=MATCH_THRESHOLD)
+    r.add_argument("--owner", default=None)
+    r.add_argument("--room-mic", action="store_true")
 
     args = ap.parse_args()
     try:
-        if args.cmd == "download":
+        if args.cmd == "reidentify":
+            emit(type="reidentified", **reidentify(
+                args.dir, args.voiceprints, args.match_threshold, args.owner,
+                args.room_mic))
+        elif args.cmd == "normalize":
+            cmd_normalize(args.src, args.out)
+        elif args.cmd == "download":
             cmd_download(args.repo, args.dest)
         else:
             cmd_transcribe(args.dir, args.model_dir, args.language, args.engine,
                            args.diarize_cache, args.voiceprints, args.match_threshold,
-                           args.owner or None)
+                           args.owner or None, args.room_mic, args.reuse_live)
     except Exception as e:  # surface any failure as a JSON event
         emit(type="error", message=f"{type(e).__name__}: {e}")
         sys.exit(1)

@@ -2,13 +2,15 @@ import {
   app,
   BrowserWindow,
   Menu,
+  nativeTheme,
   protocol,
   session,
   systemPreferences,
 } from "electron";
 import fs from "node:fs";
 import path from "node:path";
-import { loadSettings, registerIpc, restoreOutputDevice } from "./ipc";
+import { loadSettings, registerIpc, restoreOutputDevice, saveSettings } from "./ipc";
+import { registerStoreIpc } from "./store/ipc";
 import { serveMedia } from "./media";
 import { ensureMultiOutput } from "./audio";
 import { audioEnsure, captureMode } from "./audiosetup";
@@ -19,6 +21,9 @@ import {
   startCaptureStatusServer,
 } from "./captureStatus";
 import { DEEP_LINK_SCHEME, parseDeepLink } from "./deepLink";
+import { registerAgentIpc } from "./agentIpc";
+import { stopPhoneLink } from "./phoneIpc";
+import { themeSource, WINDOW_BG } from "../shared/appearance";
 
 // keep userData at ~/Library/Application Support/meeting-scribe in both dev and
 // packaged builds (productName would otherwise fork settings/models)
@@ -119,6 +124,9 @@ function buildAppMenu(w: BrowserWindow): void {
   );
 }
 
+const windowBackground = () =>
+  nativeTheme.shouldUseDarkColors ? WINDOW_BG.dark : WINDOW_BG.light;
+
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1080,
@@ -128,7 +136,7 @@ function createWindow(): void {
     minHeight: 600,
     title: "Meeting Scribe",
     show: false,
-    backgroundColor: "#101014",
+    backgroundColor: windowBackground(),
     titleBarStyle: "hiddenInset",
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.js"),
@@ -159,6 +167,8 @@ function createWindow(): void {
   });
 
   registerIpc(win);
+  registerAgentIpc();
+  registerStoreIpc({ userDataDir: app.getPath("userData"), loadSettings, saveSettings });
   createTray(win);
   buildAppMenu(win);
   startMeetingReminders(win);
@@ -225,6 +235,11 @@ app.whenReady().then(async () => {
   startCaptureStatusServer(
     path.join(app.getPath("userData"), CAPTURE_STATUS_SOCKET),
   );
+  // before the window exists, so it is created in the chosen appearance
+  nativeTheme.themeSource = themeSource(loadSettings().appearance);
+  nativeTheme.on("updated", () => {
+    if (win && !win.isDestroyed()) win.setBackgroundColor(windowBackground());
+  });
   createWindow();
 
   // reopen on a real dock-icon click only. hasVisibleWindows is true when a
@@ -248,5 +263,6 @@ app.on("window-all-closed", () => {
 app.on("will-quit", (e) => {
   // restore the user's output device if the app quits mid-recording
   e.preventDefault();
+  void stopPhoneLink().catch(() => {});
   restoreOutputDevice().finally(() => app.exit(0));
 });

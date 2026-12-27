@@ -20,24 +20,19 @@ interface RawResult {
   events?: CalendarEvent[];
 }
 
-/**
- * Reads upcoming calendar events via the EventKit sidecar and returns the ones
- * worth recording: everything not declined and not all-day.
- */
-export async function fetchUpcoming(withinHours = 24): Promise<CalendarResult> {
+function readCalendar(args: string[]): Promise<RawResult> {
   const bin = binPath();
   if (!fs.existsSync(bin)) {
-    return {
+    return Promise.resolve({
       status: "error",
       message: "Calendar helper not built - run `npm run build:calendar`.",
       events: [],
-    };
+    });
   }
-
-  const raw = await new Promise<RawResult>((resolve) => {
+  return new Promise<RawResult>((resolve) => {
     execFile(
       bin,
-      ["--within-hours", String(withinHours)],
+      args,
       { timeout: 20000, maxBuffer: 8 * 1024 * 1024 },
       (err, stdout) => {
         if (!stdout) {
@@ -60,6 +55,32 @@ export async function fetchUpcoming(withinHours = 24): Promise<CalendarResult> {
       },
     );
   });
+}
+
+/**
+ * The events running at `at` (a past time too), straight from EventKit, for
+ * prefilling an imported recording. [] when the calendar can't be read: an
+ * import never waits on or fails because of the calendar.
+ */
+export async function fetchAt(at: Date): Promise<CalendarEvent[]> {
+  const iso = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  // EventKit returns events overlapping the range, so a one-minute window
+  // holds every event that was running at `at`
+  const res = await readCalendar([
+    "--from",
+    iso(at),
+    "--to",
+    iso(new Date(at.getTime() + 60_000)),
+  ]);
+  return res.status === "ok" ? (res.events ?? []) : [];
+}
+
+/**
+ * Reads upcoming calendar events via the EventKit sidecar and returns the ones
+ * worth recording: everything not declined and not all-day.
+ */
+export async function fetchUpcoming(withinHours = 24): Promise<CalendarResult> {
+  const raw = await readCalendar(["--within-hours", String(withinHours)]);
 
   // every real meeting counts: unanswered invites are still attended all the
   // time, and link-less meetings can be recorded mic-only - drop only what

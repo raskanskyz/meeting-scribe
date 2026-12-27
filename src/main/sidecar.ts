@@ -47,16 +47,26 @@ export interface SidecarEvent {
 /**
  * Runs python/transcribe.py via `uv run` and emits each JSON line on stdout.
  * Returns exit code; rejects only on spawn failure (uv missing).
+ * `interactive` keeps stdin open for send(); the script treats its closing as
+ * the app being gone, so it never outlives us.
  */
 export function runSidecar(
   args: string[],
   onEvent: (ev: SidecarEvent) => void,
   extraEnv: Record<string, string> = {},
-  scriptName = 'transcribe.py'
-): { promise: Promise<number>; cancel: () => void } {
+  scriptName = 'transcribe.py',
+  interactive = false
+): {
+  promise: Promise<number>
+  cancel: () => void
+  kill: () => void
+  send: (message: object) => void
+} {
   const script = sidecarScript(scriptName)
   const child = spawn(uvPath(), ['run', '--quiet', script, ...args], {
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
+    // its own process group, so kill() reaches the python process under uv too
+    detached: interactive,
     env: pythonSidecarEnv({ DIARIZE_SIDECAR: diarizeSidecar(), ...extraEnv })
   })
 
@@ -94,5 +104,19 @@ export function runSidecar(
     })
   })
 
-  return { promise, cancel: () => child.kill('SIGTERM') }
+  child.stdin.on('error', () => {}) // a write after the child exited
+  if (!interactive) child.stdin.end()
+  return {
+    promise,
+    cancel: () => child.kill('SIGTERM'),
+    kill: () => {
+      try {
+        if (interactive && child.pid) process.kill(-child.pid, 'SIGKILL')
+        else child.kill('SIGKILL')
+      } catch {
+        // already gone
+      }
+    },
+    send: (message) => void child.stdin.write(JSON.stringify(message) + '\n')
+  }
 }

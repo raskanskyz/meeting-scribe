@@ -1,4 +1,5 @@
 import { downloadError } from "../shared/downloadError";
+import { themeSource } from "../shared/appearance";
 import {
   app,
   clipboard,
@@ -6,6 +7,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  nativeTheme,
   shell,
   systemPreferences,
   type BrowserWindow,
@@ -17,7 +19,11 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { diarizeSidecar, runSidecar } from "./sidecar";
-import { fetchUpcoming } from "./calendar";
+import { fetchAt, fetchUpcoming } from "./calendar";
+import { createLinker, viewSegments } from "./share/linking";
+import { eventAround, ingestAudio, keyOfEvent } from "./ingest";
+import { registerPhoneIpc } from "./phoneIpc";
+import { storeRegistry } from "./store/ipc";
 import {
   ensureMultiOutput,
   getOutputVolume,
@@ -26,9 +32,19 @@ import {
 } from "./audio";
 import { audioEnsure, audioStatus, captureMode } from "./audiosetup";
 import { validateHfToken } from "./hf";
-import { setTrayRecording } from "./tray";
+import { setTrayCallSilent, setTrayRecording } from "./tray";
 import { setCaptureRecording } from "./captureStatus";
-import { recordingFolder } from "./recordingFolder";
+import { createLiveTranscriber, liveTranscriptionWanted } from "./liveTranscribe";
+import { machineIsHot } from "./powerState";
+import {
+  recordingFolder,
+  removeSessionFolder,
+  systemReason,
+} from "./recordingFolder";
+import { readSummary, saveSummary, setActionDone } from "./actionItems";
+import { searchTranscripts } from "./searchIndex";
+import { isSharingMode, registerShareIpc } from "./share/ipc";
+import { rosterTracks } from "./standInIndex";
 import { collectScreenContext, type ScreenContext } from "./screenContext";
 import {
   buildTranscriptMd,
@@ -41,15 +57,23 @@ import {
   type Llm,
 } from "./summarize";
 import { detect, listProviders, selected, status } from "./providers";
+import { updateSettingsFile } from "./settingsFile";
+import { answerQuestion } from "./ask";
 import { DIARIZE_MODEL, modelEngine } from "../shared/types";
+import type { TranscriptMatch } from "../shared/search";
 import type {
+  AskResult,
+  FinishResult,
+  KeptFolder,
   FileTrack,
+  IngestResult,
   LintResult,
   MeetingSummary,
   ProviderTestResult,
   RecordingMeta,
   ScreenSourcesResult,
   Settings,
+  ReidentifyResult,
   SpeakerInfo,
   SummaryResult,
   TrackName,
@@ -73,11 +97,19 @@ const DEFAULT_SETTINGS: Settings = {
   lintTranscripts: true,
   autoSummarize: true,
   offlineMode: false,
+  transcribeDuringCall: true,
   screenContext: false,
   deleteAudioWhenDone: false,
   onboardedAt: "",
   hideFromCapture: true,
   systemCapture: "auto",
+  appearance: "system",
+  stores: [],
+  libraryStore: "",
+  awayStore: "",
+  memberId: "",
+  memberName: "",
+  defaultSharing: "local",
 };
 
 const settingsPath = () => path.join(app.getPath("userData"), "settings.json");
@@ -120,6 +152,19 @@ const sidecarEnv = (s: Settings): Record<string, string> =>
 
 const sanitizeSpeakers = (list: SpeakerRecord[]): SpeakerInfo[] =>
   list.map(({ cluster, name, matched }) => ({ cluster, name, matched }));
+
+/** Audio this Mac did not capture (a phone, a dropped file) is not the owner's
+ *  own mic: speech no voiceprint names must stay a numbered speaker. */
+function roomMicArgs(recDir: string): string[] {
+  try {
+    const meta: RecordingMeta = JSON.parse(
+      fs.readFileSync(path.join(recDir, "meta.json"), "utf8"),
+    );
+    return meta.source && meta.source !== "mac" ? ["--room-mic"] : [];
+  } catch {
+    return [];
+  }
+}
 
 const OFFLINE_ON =
   "Offline mode is on (Settings) - AI polish and summaries are disabled.";
@@ -223,11 +268,7 @@ async function summarizeAndSave(
         screen: sc,
       }),
     );
-    await fsp.writeFile(
-      path.join(dir, "summary.json"),
-      JSON.stringify(summary, null, 2),
-    );
-    return { summary };
+    return { summary: await saveSummary(dir, summary) };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
@@ -260,6 +301,30 @@ async function pruneAudio(dir: string): Promise<boolean> {
   return true;
 }
 
+/** Have the sidecar write `dest` (Opus in WebM) from any audio file. */
+async function normalizeAudio(
+  src: string,
+  dest: string,
+): Promise<{ durationSec: number }> {
+  let durationSec = 0;
+  let error: string | undefined;
+  const { promise } = runSidecar(
+    ["normalize", "--in", src, "--out", dest],
+    (ev) => {
+      if (ev.type === "normalized") durationSec = Number(ev.durationSec);
+      if (ev.type === "error") error = String(ev.message);
+    },
+    sidecarEnv(loadSettings()),
+  );
+  const code = await promise;
+  if (code !== 0 || error)
+    throw new Error(
+      error?.replace(/^ValueError: /, "") ??
+        `reading the audio exited with code ${code}`,
+    );
+  return { durationSec };
+}
+
 export function loadSettings(): Settings {
   try {
     return {
@@ -269,6 +334,10 @@ export function loadSettings(): Settings {
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
+}
+
+export function saveSettings(patch: Partial<Settings>): Promise<Settings> {
+  return updateSettingsFile(settingsPath(), loadSettings, patch);
 }
 
 const writeStreams = new Map<string, fs.WriteStream>();
@@ -301,6 +370,24 @@ export async function restoreOutputDevice(): Promise<void> {
 }
 
 export function registerIpc(win: BrowserWindow): void {
+  const share = registerShareIpc(win, { loadSettings, saveSettings });
+  const linker = createLinker({
+    file: path.join(app.getPath("userData"), "library", "links.json"),
+    selfWriter: () => loadSettings().memberId,
+    ownerName: () => loadSettings().ownerName,
+    dirFor: (id) => share.dirFor(id),
+    merged: (id) => share.edited(id),
+  });
+
+  /** a meeting's folder: its recording folder or, for a shared meeting, its copy of the library's text */
+  const dirOf = (id: string): string => share.dirFor(id) ?? path.join(loadSettings().recordingsDir, "__missing__");
+  /** the steps that need the audio, and every step on someone else's meeting, stay with local recordings */
+  const localOnly = (id: string): void => {
+    if (id.startsWith("shared:")) throw new Error("This meeting is in the shared library. Save a local copy to change it.");
+  };
+  const textEdit = (id: string): void => {
+    if (!share.canEditText(id)) throw new Error("Only the person who recorded this meeting can change it.");
+  };
   const send = (channel: string, payload: unknown) => {
     if (win.isDestroyed()) return;
     // mirror transcription progress on the dock icon
@@ -313,7 +400,7 @@ export function registerIpc(win: BrowserWindow): void {
     win.webContents.send(channel, payload);
   };
 
-  // recording state on the dock + window title, visible from any tab or app.
+  // recording state on the dock + window title, visible from any page or app.
   // The dock and menu bar are outside the protected window, so while the app
   // is hidden from capture they stay neutral - a red REC there would show up
   // in a shared screen. The title is fine: it's drawn inside the window.
@@ -324,11 +411,22 @@ export function registerIpc(win: BrowserWindow): void {
   };
   const markRecording = (rec: boolean) => {
     recNow = rec;
+    if (!rec) setTrayCallSilent(win, false);
     setCaptureRecording(rec);
     showRecIndicators(loadSettings().hideFromCapture !== false);
     if (!win.isDestroyed())
       win.setTitle(rec ? "● Recording - Meeting Scribe" : "Meeting Scribe");
   };
+
+  // Transcription during the call: one sidecar per recording, started with it
+  // and ended at Stop, Discard, quit, Offline mode or the switch going off.
+  const live = createLiveTranscriber({
+    spawn: (args, onEvent) =>
+      runSidecar(args, onEvent, sidecarEnv(loadSettings()), "live.py", true),
+    hot: machineIsHot,
+    log: (message) => console.warn(message),
+  });
+  app.on("before-quit", () => void live.stop());
 
   // best-effort AI polish + summary after batch transcription; a provider
   // failure must never fail the transcription itself
@@ -359,10 +457,13 @@ export function registerIpc(win: BrowserWindow): void {
       /* reclaiming space must never fail a finished transcription */
     }
     send("transcribe:progress", { recordingId: id, phase: "done" });
+    // a recording that started as Both or Shared is published now that it is complete; the
+    // upload does not hold up "done", and the list refreshes itself when it finishes
+    void share.autoPublish(id).catch(() => {});
   }
 
-  // shared by the Models tab and the transcribe path's auto-download; always
-  // emits models:progress so the Models view stays in sync either way
+  // shared by the Settings model list and the transcribe path's auto-download; always
+  // emits models:progress so that list stays in sync either way
   async function downloadModelRepo(
     repo: string,
     onPct?: (pct: number) => void,
@@ -445,6 +546,7 @@ export function registerIpc(win: BrowserWindow): void {
   async function runTranscription(
     id: string,
     language?: string,
+    opts?: { reuseLive?: boolean },
   ): Promise<number> {
     const s = loadSettings();
     const lang = language || s.language;
@@ -492,6 +594,9 @@ export function registerIpc(win: BrowserWindow): void {
       lang,
     ];
     args.push("--engine", modelEngine(model));
+    // only the transcription that follows Stop takes text made during the call;
+    // Re-transcribe always starts from the audio
+    if (opts?.reuseLive && modelEngine(model) === "mlx") args.push("--reuse-live");
     // the Nemotron helper downloads its model on first use, so offline mode
     // diarizes only once that model is already on disk
     if (s.diarize && (!s.offlineMode || diarizeModelReady())) {
@@ -501,6 +606,7 @@ export function registerIpc(win: BrowserWindow): void {
       args.push("--match-threshold", String(s.matchThreshold));
       if (s.ownerName) args.push("--owner", s.ownerName);
     }
+    args.push(...roomMicArgs(recDir));
     const { promise } = runSidecar(
       args,
       (ev) => {
@@ -521,13 +627,99 @@ export function registerIpc(win: BrowserWindow): void {
     return code;
   }
 
+  /** The calendar key of the event a recording began in. Saving waits at most
+   *  a few seconds for EventKit, so a slow or blocked calendar costs the
+   *  recording its link by event, never the recording. */
+  const calendarKeyAt = async (at: Date): Promise<string | undefined> => {
+    try {
+      return await Promise.race([
+        eventAround(fetchAt, at).then(keyOfEvent),
+        new Promise<undefined>((r) => setTimeout(r, 4000)),
+      ]);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const ingestDeps = () => ({
+    recordingsDir: loadSettings().recordingsDir,
+    normalize: normalizeAudio,
+    eventsAt: fetchAt,
+    transcribe: (id: string) => void runTranscription(id),
+    initialSharing: () => share.initialSharing(),
+  });
+
+  // a paired phone's recordings arrive over Wi-Fi and end in the same place
+  registerPhoneIpc({
+    win,
+    ingest: (req) => ingestAudio(req, ingestDeps()),
+    awayStore: async () => loadSettings().offlineMode ? null : (await storeRegistry()?.forRole("away")) ?? null,
+    awayRoute: async () => {
+      const registry = storeRegistry();
+      return registry ? registry.phoneRoute() : undefined;
+    },
+    saveAwayRoute: async (id, keys) => {
+      const registry = storeRegistry();
+      if (!registry) throw new Error("Store settings are not ready.");
+      await registry.savePhoneRoute(id, keys);
+    },
+    disableAwayRoute: async () => {
+      const registry = storeRegistry();
+      if (!registry) throw new Error("Store settings are not ready.");
+      await registry.assign("away", "");
+    },
+    restoreProtection: () => {
+      if (!win.isDestroyed())
+        win.setContentProtection(loadSettings().hideFromCapture !== false);
+    },
+  });
+
+  ipcMain.handle("audio:pick", async (): Promise<string[]> => {
+    const picked = await dialog.showOpenDialog(win, {
+      title: "Import audio",
+      properties: ["openFile", "multiSelections"],
+      filters: [
+        {
+          name: "Audio",
+          extensions: ["ogg", "opus", "webm", "m4a", "mp3", "wav", "flac", "aac", "mp4"],
+        },
+        { name: "All files", extensions: ["*"] },
+      ],
+    });
+    return picked.canceled ? [] : picked.filePaths;
+  });
+
+  // Outside audio becomes a recording only through ingestAudio, whether the
+  // paths came from the picker or from a drop on the window.
+  ipcMain.handle(
+    "audio:import",
+    async (_e, paths: string[]): Promise<IngestResult[]> => {
+      const out: IngestResult[] = [];
+      for (const file of paths) {
+        try {
+          const r = await ingestAudio({ file, source: "import" }, ingestDeps());
+          out.push({ file, id: r.id, duplicate: r.duplicate });
+        } catch (e) {
+          out.push({ file, error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      return out;
+    },
+  );
+
   ipcMain.handle("settings:get", () => loadSettings());
   ipcMain.handle("voiceprints:names", async () =>
     Object.keys((await readJson<Record<string, unknown>>(voiceprintsPath())) ?? {}).sort(),
   );
-  ipcMain.handle("settings:set", async (_e, patch: Partial<Settings>) => {
-    const next = { ...loadSettings(), ...patch };
-    await fsp.writeFile(settingsPath(), JSON.stringify(next, null, 2));
+  ipcMain.handle("settings:set", async (_e, raw: Partial<Settings>) => {
+    // stores and their roles change only through store:* so their keys stay in step
+    // the writer id is made by the first publish and never typed in
+    const { stores: _s, libraryStore: _l, awayStore: _a, memberId: _m, ...patch } = raw;
+    if ("defaultSharing" in patch && !isSharingMode(patch.defaultSharing)) delete patch.defaultSharing;
+    const next = await saveSettings(patch);
+    if ("appearance" in patch)
+      nativeTheme.themeSource = themeSource(next.appearance);
+    if (next.offlineMode || !next.transcribeDuringCall) await live.stop();
     if ("hideFromCapture" in patch) {
       if (!win.isDestroyed()) win.setContentProtection(!!next.hideFromCapture);
       showRecIndicators(!!next.hideFromCapture);
@@ -731,7 +923,7 @@ export function registerIpc(win: BrowserWindow): void {
         };
       } catch {
         // enumeration fails without Screen Recording permission - report that
-        // instead of throwing so the Record view can show the fix
+        // instead of throwing so the recording page can show the fix
         return {
           status: status === "granted" ? "denied" : status,
           sources: [],
@@ -755,20 +947,39 @@ export function registerIpc(win: BrowserWindow): void {
     closedSessions.delete(id);
     await fsp.mkdir(path.join(s.recordingsDir, id), { recursive: true });
 
+    const model = modelFor(s, s.language);
+    // a transcriber left from a call whose window crashed would make start() a no-op
+    await live.stop();
+    if (liveTranscriptionWanted(s, model, isDownloaded(model)))
+      live.start([
+        "--dir",
+        path.join(s.recordingsDir, id),
+        "--model-dir",
+        modelDirFor(model),
+        "--language",
+        s.language,
+      ]);
+
     markRecording(true);
     return { id, mode };
   });
 
-  // recorder failed to start after rec:begin - clean up the empty session
-  ipcMain.handle("rec:abort", async (_e, id: string) => {
-    markRecording(false);
-    await restoreOutputDevice();
-    await closeStreams(id);
-    await fsp.rm(path.join(loadSettings().recordingsDir, id), {
-      recursive: true,
-      force: true,
-    });
+  ipcMain.handle("rec:callSilent", (_e, silent: boolean) => {
+    if (recNow) setTrayCallSilent(win, silent === true);
   });
+
+  // recorder failed to start after rec:begin, or the take was discarded -
+  // clean up the session and report a folder that could not be deleted
+  ipcMain.handle(
+    "rec:abort",
+    async (_e, id: string): Promise<KeptFolder | null> => {
+      await live.stop();
+      markRecording(false);
+      await restoreOutputDevice();
+      await closeStreams(id);
+      return removeSessionFolder(loadSettings().recordingsDir, id);
+    },
+  );
 
   ipcMain.handle(
     "rec:append",
@@ -787,25 +998,46 @@ export function registerIpc(win: BrowserWindow): void {
     },
   );
 
+  // A save that fails is returned, not thrown: capture has already stopped,
+  // so the recording state ends either way and the person is told which
+  // folder holds the unsaved audio.
   ipcMain.handle(
     "rec:finish",
     async (
       _e,
       id: string,
       meta: Omit<RecordingMeta, "id" | "hasTranscript">,
-    ) => {
-      await closeStreams(id);
-      const full: RecordingMeta = { ...meta, id, hasTranscript: false };
+    ): Promise<FinishResult> => {
+      await live.stop();
+      const initial = share.initialSharing();
+      // the folder name is the start time; createdAt is when Stop was pressed
+      const startedAt = new Date(id.replace(/T(\d{2})-(\d{2})-(\d{2})$/, "T$1:$2:$3") + "Z");
+      const started = Number.isNaN(startedAt.getTime()) ? {} : { startedAt: startedAt.toISOString() };
+      const key = Number.isNaN(startedAt.getTime()) ? undefined : await calendarKeyAt(startedAt);
+      const full: RecordingMeta = {
+        ...meta,
+        id,
+        hasTranscript: false,
+        ...started,
+        ...(key ? { meetingKey: key } : {}),
+        ...(initial === "local" ? {} : { shareIntent: initial }),
+      };
       const recDir = path.join(loadSettings().recordingsDir, id);
-      await fsp.writeFile(
-        path.join(recDir, "meta.json"),
-        JSON.stringify(full, null, 2),
-      );
-      await restoreOutputDevice();
-      markRecording(false);
+      try {
+        await closeStreams(id);
+        await fsp.writeFile(
+          path.join(recDir, "meta.json"),
+          JSON.stringify(full, null, 2),
+        );
+      } catch (e) {
+        return { kept: { folder: recDir, reason: systemReason(e) } };
+      } finally {
+        await restoreOutputDevice();
+        markRecording(false);
+      }
 
-      void runTranscription(id);
-      return full;
+      void runTranscription(id, undefined, { reuseLive: true });
+      return { saved: full };
     },
   );
 
@@ -843,17 +1075,28 @@ export function registerIpc(win: BrowserWindow): void {
         );
         meta.hasTranscript = fs.existsSync(path.join(recDir, "transcript.md"));
         meta.hasScreen = fs.existsSync(path.join(recDir, "screen.webm"));
+        meta.rosterTracks = await rosterTracks(recDir, meta);
         out.push(meta);
       } catch {
         /* not a recording folder */
       }
     }
-    return out.sort((a, b) =>
+    // the library's meetings that have no local recording here
+    out.push(...(await share.listShared(out).catch(() => [])));
+    const sorted = out.sort((a, b) =>
       (b.createdAt ?? "").localeCompare(a.createdAt ?? ""),
     );
+    // linking reads only text already on this Mac; a failure leaves the rows as they are
+    return linker.annotate(sorted).catch(() => sorted);
   });
 
+  ipcMain.handle(
+    "links:answer",
+    (_e, a: string, b: string, yes: boolean) => linker.answer(a, b, yes === true),
+  );
+
   ipcMain.handle("recordings:delete", async (_e, id: string) => {
+    localOnly(id);
     const dir = path.join(loadSettings().recordingsDir, id);
     try {
       await shell.trashItem(dir); // recoverable beats gone
@@ -863,17 +1106,18 @@ export function registerIpc(win: BrowserWindow): void {
   });
 
   ipcMain.handle("recordings:reveal", async (_e, id: string) => {
-    shell.showItemInFolder(
-      path.join(loadSettings().recordingsDir, id, "meta.json"),
-    );
+    shell.showItemInFolder(path.join(dirOf(id), "meta.json"));
   });
 
   ipcMain.handle("recordings:folder", (_e, id: string) =>
-    recordingFolder(loadSettings().recordingsDir, id),
+    id.startsWith("shared:")
+      ? share.dirFor(id)
+      : recordingFolder(loadSettings().recordingsDir, id),
   );
 
   ipcMain.handle("recordings:rename", async (_e, id: string, title: string) => {
-    const dir = path.join(loadSettings().recordingsDir, id);
+    textEdit(id);
+    const dir = dirOf(id);
     const meta = await readJson<RecordingMeta>(path.join(dir, "meta.json"));
     if (!meta) return null;
     meta.title = title;
@@ -889,6 +1133,7 @@ export function registerIpc(win: BrowserWindow): void {
         path.join(dir, "transcript.md"),
         buildTranscriptMd(meta, segs),
       );
+    share.edited(id);
     return meta;
   });
 
@@ -896,7 +1141,7 @@ export function registerIpc(win: BrowserWindow): void {
     "speakers:get",
     async (_e, id: string): Promise<SpeakerInfo[]> => {
       const list = await readJson<SpeakerRecord[]>(
-        path.join(loadSettings().recordingsDir, id, "speakers.json"),
+        path.join(dirOf(id), "speakers.json"),
       );
       return list ? sanitizeSpeakers(list) : [];
     },
@@ -910,7 +1155,8 @@ export function registerIpc(win: BrowserWindow): void {
       cluster: string,
       rawName: string,
     ): Promise<SpeakerInfo[] | null> => {
-      const dir = path.join(loadSettings().recordingsDir, id);
+      textEdit(id);
+      const dir = dirOf(id);
       const list = await readJson<SpeakerRecord[]>(
         path.join(dir, "speakers.json"),
       );
@@ -993,16 +1239,63 @@ export function registerIpc(win: BrowserWindow): void {
           await fsp.writeFile(metaPath, JSON.stringify(meta, null, 2));
         }
       }
+      share.edited(id);
       return sanitizeSpeakers(list);
+    },
+  );
+
+  // Re-name speakers from the saved embeddings with today's voiceprints and
+  // owner setting; no audio, diarization or transcription runs.
+  ipcMain.handle(
+    "speakers:reidentify",
+    async (_e, id: string): Promise<ReidentifyResult> => {
+      localOnly(id);
+      const s = loadSettings();
+      const dir = path.join(s.recordingsDir, id);
+      const args = [
+        "reidentify",
+        "--dir",
+        dir,
+        "--voiceprints",
+        voiceprintsPath(),
+        "--match-threshold",
+        String(s.matchThreshold),
+      ];
+      if (s.ownerName) args.push("--owner", s.ownerName);
+      args.push(...roomMicArgs(dir));
+      let error: string | undefined;
+      let changed = false;
+      const { promise } = runSidecar(
+        args,
+        (ev) => {
+          if (ev.type === "error") error = String(ev.message);
+          if (ev.type === "reidentified") changed = ev.changed === true;
+        },
+        sidecarEnv(s),
+      );
+      const code = await promise;
+      if (code !== 0 || error)
+        return {
+          changed: false,
+          meta: null,
+          error: error ?? `speaker naming exited with code ${code}`,
+        };
+      if (changed) share.edited(id);
+      const meta = await readJson<RecordingMeta>(path.join(dir, "meta.json"));
+      // renumbering can move a track's stand-in to another number, and the
+      // list merges this meta over the row's
+      if (meta) meta.rosterTracks = await rosterTracks(dir, meta);
+      return { changed, meta };
     },
   );
 
   ipcMain.handle("transcript:read", async (_e, id: string) => {
     try {
-      return await fsp.readFile(
-        path.join(loadSettings().recordingsDir, id, "transcript.md"),
-        "utf8",
-      );
+      const dir = dirOf(id);
+      const { segments, merged } = await viewSegments(dir);
+      const meta = merged ? await readJson<RecordingMeta>(path.join(dir, "meta.json")) : null;
+      if (merged && segments && meta) return buildTranscriptMd(meta, segments);
+      return await fsp.readFile(path.join(dir, "transcript.md"), "utf8");
     } catch {
       return null;
     }
@@ -1012,10 +1305,10 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "transcript:markdown",
     async (_e, id: string): Promise<string | null> => {
-      const dir = path.join(loadSettings().recordingsDir, id);
-      const [meta, segs, summary] = await Promise.all([
+      const dir = dirOf(id);
+      const [meta, { segments: segs }, summary] = await Promise.all([
         readJson<RecordingMeta>(path.join(dir, "meta.json")),
-        readJson<TranscriptSegment[]>(path.join(dir, "transcript.json")),
+        viewSegments(dir),
         readJson<MeetingSummary>(path.join(dir, "summary.json")),
       ]);
       if (!meta || !segs) return null;
@@ -1026,11 +1319,14 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "transcript:segments",
     async (_e, id: string): Promise<TranscriptSegment[]> => {
-      const segs = await readJson<TranscriptSegment[]>(
-        path.join(loadSettings().recordingsDir, id, "transcript.json"),
-      );
-      return segs ?? [];
+      return (await viewSegments(dirOf(id))).segments ?? [];
     },
+  );
+
+  ipcMain.handle(
+    "transcripts:search",
+    (_e, query: string, opened: string[]): Promise<TranscriptMatch[]> =>
+      searchTranscripts(loadSettings().recordingsDir, query, opened),
   );
 
   ipcMain.handle("provider:status", async () => {
@@ -1064,34 +1360,77 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "transcript:lint",
     async (_e, id: string): Promise<LintResult> => {
-      const dir = path.join(loadSettings().recordingsDir, id);
+      textEdit(id);
+      const dir = dirOf(id);
       const res = await lintAndSave(dir);
       if (!res.error) await pruneAudio(dir).catch(() => false);
+      if (!res.error) share.edited(id);
       return res;
     },
   );
 
   ipcMain.handle(
     "summary:get",
-    (_e, id: string): Promise<MeetingSummary | null> =>
-      readJson<MeetingSummary>(
-        path.join(loadSettings().recordingsDir, id, "summary.json"),
-      ),
+    (_e, id: string): Promise<MeetingSummary | null> => readSummary(dirOf(id)),
+  );
+
+  ipcMain.handle(
+    "summary:actionDone",
+    async (
+      _e,
+      id: string,
+      index: number,
+      text: string,
+      done: boolean,
+    ): Promise<MeetingSummary | null> => {
+      textEdit(id);
+      const dir = share.dirFor(id);
+      const next = dir ? await setActionDone(dir, index, text, done) : null;
+      if (next) share.edited(id);
+      return next;
+    },
   );
 
   ipcMain.handle(
     "summary:generate",
     async (_e, id: string): Promise<SummaryResult> => {
-      const dir = path.join(loadSettings().recordingsDir, id);
+      textEdit(id);
+      const dir = dirOf(id);
       const res = await summarizeAndSave(dir);
       if (!res.error) await pruneAudio(dir).catch(() => false);
+      if (!res.error) share.edited(id);
       return res;
     },
   );
 
-  ipcMain.handle("transcribe:start", (_e, id: string, language?: string) =>
-    runTranscription(id, language),
+  ipcMain.handle(
+    "ask:question",
+    (_e, id: string, question: string): Promise<AskResult> =>
+      answerQuestion(question, {
+        offline: () => loadSettings().offlineMode,
+        llm: () => activeLlm(loadSettings()),
+        meeting: async () => {
+          const dir = typeof id === "string" ? share.dirFor(id) : null;
+          if (!dir) return null;
+          const [meta, segments] = await Promise.all([
+            readJson<RecordingMeta>(path.join(dir, "meta.json")),
+            readJson<TranscriptSegment[]>(path.join(dir, "transcript.json")),
+          ]);
+          if (!meta || !Array.isArray(segments) || !segments.length) return null;
+          return {
+            title: meta.title,
+            createdAt: meta.createdAt,
+            speakers: meta.speakers ?? [],
+            segments,
+          };
+        },
+      }),
   );
+
+  ipcMain.handle("transcribe:start", (_e, id: string, language?: string) => {
+    localOnly(id);
+    return runTranscription(id, language);
+  });
 
   ipcMain.handle("models:downloaded", async (): Promise<string[]> => {
     try {
