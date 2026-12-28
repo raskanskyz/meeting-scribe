@@ -734,7 +734,7 @@ for (const [job, start] of JOBS) {
 // Intent, from the review of the same request: once a meeting is deleted,
 // nothing of it is sent any more - not by a summary or a question that was
 // still reading its stills, and not by the second try after a failed one.
-const MEETING_GONE = "This meeting is no longer on this Mac, so nothing was sent to the AI tool.";
+const MEETING_GONE = "This meeting is no longer on this Mac, so work on it stopped and nothing more was sent to the AI tool.";
 for (const [job, start] of JOBS) {
   test(`${job} whose meeting is deleted while its stills are read starts no AI tool`, async (t) => {
     const tool = aiTool(() => SUMMARY_REPLY, () => app.invoke("recordings:delete", id));

@@ -181,8 +181,9 @@ function roomMicArgs(recDir: string): string[] {
 
 const OFFLINE_ON =
   "Offline mode is on (Settings) - AI polish and summaries are disabled.";
+// true whether the job had started the AI tool once already or not at all
 const MEETING_GONE =
-  "This meeting is no longer on this Mac, so nothing was sent to the AI tool.";
+  "This meeting is no longer on this Mac, so work on it stopped and nothing more was sent to the AI tool.";
 
 /** the selected AI provider ready to run, or why it can't be. The callers
  *  check offline mode first, and every start checks it again: a job gathers
