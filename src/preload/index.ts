@@ -221,7 +221,7 @@ const api = {
     done: boolean,
   ): Promise<MeetingSummary | null> =>
     ipcRenderer.invoke("summary:actionDone", id, index, text, done),
-  /** one question about one meeting, answered from its transcript */
+  /** one question about one meeting, answered from its transcript, notes and markers */
   askMeeting: (id: string, question: string): Promise<AskResult> =>
     ipcRenderer.invoke("ask:question", id, question),
 
