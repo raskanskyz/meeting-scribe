@@ -625,8 +625,9 @@ export default function SettingsSheet({
                 </p>
                 <p className="hint">
                   A still you save with Add marker while recording is
-                  separate: it goes with that meeting's summary whether this
-                  is on or off, and offline mode sends nothing.
+                  separate: it goes with that meeting's summary, and with
+                  questions you ask about it, whether this is on or off.
+                  Offline mode sends nothing.
                 </p>
               </div>
               <div className="field">

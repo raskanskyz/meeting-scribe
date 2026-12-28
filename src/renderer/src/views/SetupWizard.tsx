@@ -551,7 +551,8 @@ export default function SetupWizard({ settings, onChange }: Props) {
             </p>
             <p className="hint">
               Separately, a still you save yourself with Add marker while recording goes with that
-              meeting&apos;s summary whichever you pick here. Fully offline sends nothing.
+              meeting&apos;s summary, and with questions you ask about it, whichever you pick here.
+              Fully offline sends nothing.
             </p>
             {settings.offlineMode ? (
               <div className="warn-banner">Not available: Fully offline is on (previous step).</div>
