@@ -156,10 +156,8 @@ export default function App() {
     Record<string, { stored: boolean; landing: number } | undefined>
   >({});
 
-  // the question asked of each meeting and its answer live here for the same
-  // reason, and only here: never written to disk, they last until the app
-  // quits or another recordings folder is opened (closing the window only
-  // hides it)
+  // In-flight state stays here across navigation; completed turns are saved
+  // with the recording and reloaded on its meeting page.
   const [asks, setAsks] = useState<Record<string, AskState | undefined>>({});
   const asking = useRef<Set<string>>(new Set());
 
@@ -953,6 +951,7 @@ export default function App() {
             onChange={setSettings}
             recorder={recorder}
             notes={recNotes}
+            ai={aiTool?.choice === toolChoice ? aiTool.status : null}
             devices={devices}
             micId={micId}
             systemId={systemId}

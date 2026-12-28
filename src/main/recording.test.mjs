@@ -8,6 +8,7 @@ import * as shared from "../shared/types.ts";
 import { modelEngine } from "../shared/types.ts";
 import * as actionItems from "./actionItems.ts";
 import * as ask from "./ask.ts";
+import * as chat from "./chat.ts";
 import * as notesPrompt from "./notesPrompt.ts";
 import * as recordingFolder from "./recordingFolder.ts";
 import * as screenPrompt from "./screenPrompt.ts";
@@ -92,10 +93,14 @@ function recordingApp(t, model, settings = {}, parts = {}) {
       if (script === "live.py") {
         // the in-call sidecar: stays up until cancelled, then exits like a killed process
         let exit;
-        const run = { args, interactive, cancelled: false, sent: [],
+        const run = { args, interactive, onEvent: _onEvent, cancelled: false, sent: [],
           promise: new Promise((resolve) => { exit = resolve; }) };
         run.cancel = () => { run.cancelled = true; setTimeout(() => { order.push("live exited"); exit(143); }, 5); };
-        run.send = (m) => run.sent.push(m);
+        run.send = (m) => {
+          run.sent.push(m);
+          if (m.cmd === "snapshot" && parts.snapshot)
+            queueMicrotask(() => _onEvent({ type: "snapshot", id: m.id, segments: parts.snapshot }));
+        };
         liveRuns.push(run);
         return run;
       }
@@ -142,6 +147,7 @@ function recordingApp(t, model, settings = {}, parts = {}) {
           .then((rows) => done(null, { stdout: JSON.stringify(rows) }), done) },
       }),
       "./ask": ask,
+      "./chat": chat,
       "./actionItems": actionItems,
     } : {}),
   };
@@ -819,4 +825,81 @@ test("a summary made while the disk still holds a still goes without it and says
   assert.equal(m.tool.starts[1].opts.images.files.length, 1);
   assert.equal("stillsMissed" in second, false);
   assert.equal("stillsMissed" in m.saved(), false);
+});
+
+test("recording questions carry the call and notes, then save the conversation", async (t) => {
+  // The accepted recording-chat plan requires the call so far, notes and prior turns.
+  const { reference } = JSON.parse(fs.readFileSync(new URL("./share/fixtures/ami/ES2004b.json", import.meta.url)));
+  const snapshot = reference.slice(7, 9).map((row) => ({ ...row, speaker: "Call audio" }));
+  const tool = aiTool(() => "The second meeting begins with an agenda [L0].");
+  const app = recordingApp(t, MLX, online, { ai: tool, snapshot });
+  const { id } = await app.invoke("rec:begin");
+  await app.invoke("rec:notes", id, { notes: "Check the agenda", markers: [{ id: 1, t: 67, note: "Agenda" }] });
+  await app.invoke("rec:still", id, 1, STILL);
+  const first = await app.invoke("ask:question", id, "What meeting is this?", { title: "Remote control design", elapsed: 80 });
+  assert.ok(first.answer);
+  assert.match(tool.starts[0].prompt, /RIGHT OKAY UM THIS IS OUR SECOND MEETING/);
+  assert.match(tool.starts[0].prompt, /Check the agenda/);
+  assert.match(tool.starts[0].prompt, /Call audio/);
+  assert.equal(tool.starts[0].opts.images.files.length, 1);
+  assert.match(tool.starts[0].prompt, /Agenda/);
+  const second = await app.invoke("ask:question", id, "What came next?", { title: "Remote control design", elapsed: 90 });
+  assert.ok(second.answer);
+  assert.match(tool.starts[1].prompt, /Earlier question: What meeting is this\?/);
+  const history = await app.invoke("ask:history", id);
+  assert.equal(history.length, 2);
+  assert.equal(history[0].question, "What meeting is this?");
+  assert.equal(history[1].question, "What came next?");
+  assert.equal(fs.existsSync(path.join(app.recordingsDir, id, "chat.json")), true);
+  await app.invoke("rec:append", id, "mic", MIC_CHUNK);
+  await app.invoke("rec:finish", id, {
+    title: "Meeting", createdAt: "2026-12-21T10:02:41.000Z", durationSec: 90, tracks: ["mic"],
+  });
+  fs.writeFileSync(path.join(app.recordingsDir, id, "transcript.json"), JSON.stringify(reference.slice(7, 9)));
+  const afterStop = await app.invoke("ask:question", id, "Who started the agenda?");
+  assert.ok(afterStop.answer);
+  assert.match(tool.starts[2].prompt, /Earlier question: What came next\?/);
+  assert.match(tool.starts[2].prompt, /FEE013/);
+  assert.equal((await app.invoke("ask:history", id)).length, 3);
+});
+
+test("switching Offline on cancels an in-call question without saving its answer", async (t) => {
+  // The accepted recording-chat plan says Offline stops a running question.
+  const { reference } = JSON.parse(fs.readFileSync(new URL("./share/fixtures/ami/ES2004b.json", import.meta.url)));
+  const snapshot = reference.slice(7, 9).map((row) => ({ ...row, speaker: "Call audio" }));
+  let started;
+  const running = new Promise((resolve) => { started = resolve; });
+  const tool = aiTool((opts) => new Promise((_, reject) => {
+    opts.signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
+    started();
+  }));
+  const app = recordingApp(t, MLX, online, { ai: tool, snapshot });
+  const { id } = await app.invoke("rec:begin");
+  const answer = app.invoke("ask:question", id, "What meeting is this?", { title: "Remote control design", elapsed: 80 });
+  await running;
+  assert.equal(await app.invoke("ask:busy", id), true);
+  await app.invoke("settings:set", { offlineMode: true });
+  assert.match((await answer).error, /cancelled|Offline/i);
+  assert.equal(await app.invoke("ask:busy", id), false);
+  assert.equal(fs.existsSync(path.join(app.recordingsDir, id, "chat.json")), false);
+  assert.equal(fs.existsSync(path.join(app.recordingsDir, id)), true);
+});
+
+test("an old recording cannot ask against the next recording's transcriber", async (t) => {
+  // The recording-chat plan confines each question to the current recording.
+  let clock = Date.parse('2026-12-21T10:02:41Z');
+  class RecordingDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [clock])); }
+  }
+  const { reference } = JSON.parse(fs.readFileSync(new URL("./share/fixtures/ami/ES2004b.json", import.meta.url)));
+  const tool = aiTool(() => "The second meeting begins with an agenda [L0].");
+  const app = recordingApp(t, MLX, online, { ai: tool, snapshot: reference.slice(7, 8), globals: { Date: RecordingDate } });
+  const first = await app.invoke("rec:begin");
+  clock += 2000;
+  const second = await app.invoke("rec:begin");
+  assert.notEqual(first.id, second.id);
+  const result = await app.invoke("ask:question", first.id, "What meeting is this?", { title: "Earlier recording", elapsed: 3 });
+  assert.ok(result.error);
+  assert.equal(tool.starts.length, 0);
+  assert.equal(app.liveRuns[1].sent.filter((entry) => entry.cmd === "snapshot").length, 0);
 });

@@ -128,3 +128,22 @@ for (const [why, s, model, downloaded, wanted] of [
     );
   });
 }
+
+test("an in-call question takes its own snapshot and a cancelled request is rejected", async (t) => {
+  // The recording-chat plan requires each question to use its own call-so-far snapshot.
+  const { live, procs } = harness();
+  t.after(() => live.stop());
+  live.start(["--dir", "d"]);
+  const controller = new AbortController();
+  const cancelled = live.snapshot(controller.signal);
+  const current = live.snapshot();
+  const [first, second] = procs[0].sent.filter((message) => message.cmd === "snapshot");
+  assert.notEqual(first.id, second.id);
+  controller.abort();
+  await assert.rejects(cancelled, /cancelled/);
+  procs[0].onEvent({ type: "snapshot", id: first.id, segments: [] });
+  procs[0].onEvent({ type: "snapshot", id: second.id, segments: [
+    { start: 66.81, end: 74.2, speaker: "Call audio", text: "Right okay um this is our second meeting" },
+  ] });
+  assert.equal((await current)[0].start, 66.81);
+});

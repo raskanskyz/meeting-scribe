@@ -45,8 +45,16 @@ import transcribe as T  # noqa: E402
 
 FIXTURE = HERE / "fixtures" / "ami-es2002b-mic-40s.webm"
 MODEL_DIR = "/models/mlx-community__whisper-large-v3-turbo"
-T.emit = lambda **kw: None
-live.T.emit = lambda **kw: None
+emitted = []
+snapshot_done = threading.Event()
+pause_violation = threading.Event()
+
+def record_event(**kw):
+    emitted.append(kw)
+    if kw.get("type") == "snapshot":
+        snapshot_done.set()
+
+T.emit = record_event
 
 whisper_calls = []
 
@@ -69,9 +77,11 @@ def batch_spans():
     return audio, get_speech_timestamps(audio)
 
 
-def follow_growing_file(rec: Path, language="en", pieces=8, interval=0.4):
+def follow_growing_file(rec: Path, language="en", pieces=8, interval=0.4, ask=True, paused=False):
     """Run the sidecar's own main() while a writer appends the fixture to
     rec/mic.webm in the recorder's 5-second pieces; -> its Track objects."""
+    snapshot_done.clear()
+    pause_violation.clear()
     (rec / "mic.webm").unlink(missing_ok=True)
     data = FIXTURE.read_bytes()
     first = 77170  # the recorder's first piece carries the WebM header
@@ -103,8 +113,18 @@ def follow_growing_file(rec: Path, language="en", pieces=8, interval=0.4):
                 f.write(data[a:b])
                 f.flush()
                 time.sleep(interval)
-        # let the sidecar finish what the last piece closed, then close its stdin as the app exits
-        time.sleep(6)
+        if ask:
+            # A question catches up to the last piece and includes open speech.
+            if paused:
+                os.write(w, b'{"cmd":"pause"}\n')
+            os.write(w, b'{"cmd":"snapshot","id":"question"}\n')
+            if paused:
+                if snapshot_done.wait(3):
+                    pause_violation.set()
+                os.write(w, b'{"cmd":"resume"}\n')
+            snapshot_done.wait(20)
+        else:
+            time.sleep(6)
         os.close(w)
 
     r, w = os.pipe()
@@ -124,7 +144,9 @@ tmp = Path(tempfile.mkdtemp())
 try:
     rec = tmp / "rec"
     rec.mkdir()
-    tracks = follow_growing_file(rec)
+    # A question must not bypass the thermal or Low Power Mode pause.
+    tracks = follow_growing_file(rec, paused=True)
+    assert not pause_violation.is_set(), "a snapshot ran while transcription was paused"
     got = rows(rec)
 
     audio, spans = batch_spans()
@@ -132,6 +154,12 @@ try:
     # the follower never sees the end of the file, so the stretch open at the
     # end is the one stretch it leaves for after Stop
     assert len(got) in (len(spans) - 1, len(spans)), (len(got), len(spans))
+    snapshots = [event for event in emitted if event.get("type") == "snapshot"]
+    assert len(snapshots) == 1 and snapshots[0]["id"] == "question", snapshots
+    spoken = snapshots[0]["segments"]
+    assert spoken and all(segment["speaker"] == "Mic" for segment in spoken), spoken
+    assert spoken[-1]["end"] > got[-1]["end"] / T.SAMPLE_RATE, (spoken[-1], got[-1])
+    assert spoken[-1]["end"] <= len(audio) / T.SAMPLE_RATE, spoken[-1]
     for row, span in zip(got, spans):
         assert (row["track"], row["start"], row["end"]) == ("mic", span["start"], span["end"]), (row, span)
         assert row["sha"] == T.span_sha(audio[span["start"]:span["end"]]), "samples differ from the finished decode"
@@ -176,7 +204,7 @@ try:
     # -- the sidecar's restart skips what it already transcribed ------------
     whisper_calls.clear()
     before = len(got)
-    follow_growing_file(rec, interval=0.05)
+    follow_growing_file(rec, interval=0.05, ask=False)
     assert len(rows(rec)) == before, "a restart transcribed the same stretches again"
     assert whisper_calls == [], whisper_calls
 

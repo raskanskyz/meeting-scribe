@@ -16,7 +16,7 @@ export function loadTs(file, mocks, globals = {}) {
   }).outputText;
   const module = { exports: {} };
   vm.runInNewContext(js, {
-    module, exports: module.exports, Buffer, console, setInterval, clearInterval, setTimeout, clearTimeout,
+    module, exports: module.exports, Buffer, console, AbortController, setInterval, clearInterval, setTimeout, clearTimeout,
     ...globals,
     require: (id) => mocks[id] ?? (id.startsWith("node:") ? require(id) : {}),
   });

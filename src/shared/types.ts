@@ -291,6 +291,11 @@ export interface AskAnswer {
   model: string;
 }
 
+export interface AskTurn {
+  question: string;
+  answer: AskAnswer;
+}
+
 export interface AskResult {
   answer?: AskAnswer;
   error?: string;

@@ -45,6 +45,7 @@ const replies = {
   "recordings:list": [recording],
   "recordings:folder": null,
   "summary:get": null,
+  "ask:history": [],
   // one moment flagged while this meeting was recorded, as notes.json holds it
   "notes:get": {
     notes: "",

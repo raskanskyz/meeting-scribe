@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   AskResult,
+  AskTurn,
   AudioSetupStatus,
   CalendarResult,
   ProviderInfo,
@@ -222,8 +223,12 @@ const api = {
   ): Promise<MeetingSummary | null> =>
     ipcRenderer.invoke("summary:actionDone", id, index, text, done),
   /** one question about one meeting, answered from its transcript, notes and markers */
-  askMeeting: (id: string, question: string): Promise<AskResult> =>
-    ipcRenderer.invoke("ask:question", id, question),
+  askMeeting: (id: string, question: string, recording?: { title: string; elapsed: number }): Promise<AskResult> =>
+    ipcRenderer.invoke("ask:question", id, question, recording),
+  askHistory: (id: string): Promise<AskTurn[]> => ipcRenderer.invoke("ask:history", id),
+  liveAskStatus: (id: string): Promise<string | null> => ipcRenderer.invoke("ask:liveStatus", id),
+  cancelAsk: (id: string): Promise<void> => ipcRenderer.invoke("ask:cancel", id),
+  askBusy: (id: string): Promise<boolean> => ipcRenderer.invoke("ask:busy", id),
 
   getSpeakers: (id: string): Promise<SpeakerInfo[]> =>
     ipcRenderer.invoke("speakers:get", id),

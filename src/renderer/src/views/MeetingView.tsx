@@ -33,6 +33,7 @@ import { lineMarks, phrasePattern, searchText } from "../../../shared/search";
 import {
   ASK_MAX_QUESTION_CHARS,
   type AskCite,
+  type AskTurn,
   type Marker,
   type MeetingNotes,
   type ProviderStatus,
@@ -126,6 +127,8 @@ export default function MeetingView({
   const [speakers, setSpeakers] = useState<SpeakerInfo[]>([]);
   const [summary, setSummary] = useState<MeetingSummary | null>(null);
   const [notes, setNotes] = useState<MeetingNotes | null>(null);
+  const [history, setHistory] = useState<AskTurn[]>([]);
+  const [historyError, setHistoryError] = useState(false);
   // false while `notes` was read with a save or a still on its way into the
   // folder: the question hint names what is sent only from a read made after
   const [notesWhole, setNotesWhole] = useState(false);
@@ -328,6 +331,14 @@ export default function MeetingView({
     setShownLine({ line, n: ++shows.current });
   }, [find, segs]);
 
+  useEffect(() => {
+    let active = true;
+    api.askHistory(rec.id).then((turns) => {
+      if (active) { setHistory(turns); setHistoryError(false); }
+    }).catch(() => { if (active) setHistoryError(true); });
+    return () => { active = false; };
+  }, [rec.id, ask?.answer]);
+
   // a question that got no answer stays in the field, to be sent again
   const [question, setQuestion] = useState(
     ask && !ask.answer ? ask.question : "",
@@ -337,7 +348,7 @@ export default function MeetingView({
   useEffect(() => {
     if (answered) setQuestion("");
   }, [answered]);
-  const canAsk = !offline && !!ai?.available;
+  const canAsk = !!segs?.length && !offline && !!ai?.available;
   const sendQuestion = () => {
     if (!canAsk || asking || !question.trim()) return;
     setCited(null);
@@ -751,7 +762,7 @@ export default function MeetingView({
             </section>
           )}
 
-          {hasText && (
+          {(hasText || history.length > 0 || historyError) && (
             <section className="ask" aria-labelledby="ask-h">
               <h2 className="ask-h" id="ask-h">
                 Ask about this meeting
@@ -784,12 +795,25 @@ export default function MeetingView({
               <p className="hint" id="ask-note">
                 {offline
                   ? "Offline mode is on, so nothing is sent to an AI tool. Turn Offline off, below the meeting list, to ask."
+                  : !hasText ? "The conversation continues after this recording is transcribed."
                   : ai === null
                     ? "Checking for the AI tool…"
                     : ai.available
                       ? `Sends your question and ${askSends(notesWhole ? notes : null)} to your locally installed ${ai.name}, on your own login.`
                       : `${ai.reason}. Install ${ai.name} and sign in to ask, pick another tool or set the binary path in Settings.`}
               </p>
+              {historyError && <div className="warn-banner">The saved conversation could not be read.</div>}
+              {history.filter((turn, i) => !(answered && i === history.length - 1 && turn.question === ask?.question)).map((turn, index) => (
+                <div className="ask-a" key={index}>
+                  <p className="ask-asked" dir={textDir(turn.question)}>{turn.question}</p>
+                  <p className="ask-text" dir={textDir(turn.answer.parts.map((part) => part.text).join(" "))}>
+                    {turn.answer.parts.map((part, i) => <Fragment key={i}>{part.text}{part.cites.map((cite, j) => (
+                      <Fragment key={j}>{" "}{hasText ? <button type="button" className="ask-cite" dir="ltr" onClick={() => openCite(cite)}>{citeLabel(cite)}</button> : <span dir="ltr">{fmtTs(cite.start)}</span>}</Fragment>
+                    ))}</Fragment>)}
+                  </p>
+                  <p className="ask-meta">Answered by local {turn.answer.provider} · {turn.answer.model}</p>
+                </div>
+              ))}
               {asking && (
                 <div className="ask-a">
                   <p className="hint">
