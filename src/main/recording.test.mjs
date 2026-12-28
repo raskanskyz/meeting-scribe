@@ -3,8 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import * as shared from "../shared/types.ts";
 import { modelEngine } from "../shared/types.ts";
+import * as actionItems from "./actionItems.ts";
+import * as ask from "./ask.ts";
+import * as notesPrompt from "./notesPrompt.ts";
 import * as recordingFolder from "./recordingFolder.ts";
+import * as screenPrompt from "./screenPrompt.ts";
+import * as transcript from "./transcript.ts";
 import * as ingest from "./ingest.ts";
 import * as linking from "./share/linking.ts";
 import { createSharing } from "./share/sharing.ts";
@@ -28,7 +34,10 @@ const STILL = fs.readFileSync(
 
 // Execute the actual IPC handlers with real recording files, replacing only
 // Electron and external services so this runs without devices, a GPU or models.
-function recordingApp(t, model, settings = {}) {
+// `parts` swaps in what one test needs to steer: `notes` (the notes module over
+// a disk the test slows down), `ai` (an AI tool from aiTool, with the summary
+// and Ask code itself around it) and `globals` (ipc.ts's timers).
+function recordingApp(t, model, settings = {}, parts = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "recording-ipc-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const recordingsDir = path.join(root, "recordings");
@@ -64,6 +73,11 @@ function recordingApp(t, model, settings = {}) {
     electron: {
       app: { getPath: () => root, on: () => {} },
       ipcMain: { handle: (name, fn) => handlers.set(name, fn), on: () => {} },
+      // the Trash is a folder of the test's own
+      shell: { trashItem: async (dir) => {
+        fs.mkdirSync(path.join(root, "Trash"), { recursive: true });
+        fs.renameSync(dir, path.join(root, "Trash", path.basename(dir)));
+      } },
     },
     "./audiosetup": { captureMode: () => "loopback" },
     "./tray": { setTrayRecording: () => {}, setTrayCallSilent: () => {} },
@@ -109,10 +123,28 @@ function recordingApp(t, model, settings = {}) {
     },
     "./standInIndex": standInIndex,
     // the real module: it only reads and writes the recording's folder
-    "./notes": notes,
+    "./notes": parts.notes ?? notes,
     "node:fs": trackedFs,
+    ...(parts.ai ? {
+      "./providers": {
+        selected: () => ({ provider: parts.ai.provider, override: "", model: "" }),
+        detect: async () => "/Users/dana/.local/bin/claude",
+      },
+      "./summarize": loadTs("./summarize.ts", {
+        "./transcript": transcript, "./screenPrompt": screenPrompt, "./notesPrompt": notesPrompt,
+      }),
+      "./screenContext": loadTs("./screenContext.ts", {
+        "./notesPrompt": notesPrompt,
+        "./sidecar": { ocrSidecar: () => "ocr-sidecar" },
+        // the text recognizer is a program main runs with the pictures' paths
+        "node:child_process": { execFile: (_bin, files, _opts, done) => parts.ai.readText(files)
+          .then((rows) => done(null, { stdout: JSON.stringify(rows) }), done) },
+      }),
+      "./ask": ask,
+      "./actionItems": actionItems,
+    } : {}),
   };
-  const module = { exports: loadTs("./ipc.ts", mocks) };
+  const module = { exports: loadTs("./ipc.ts", mocks, parts.globals) };
   module.exports.registerIpc({
     isDestroyed: () => false, setTitle: () => {}, setProgressBar: () => {},
     webContents: {
@@ -441,3 +473,202 @@ test("⌘M flags a moment while recording, and is left to macOS otherwise", asyn
   assert.equal(app.press({ key: "m", meta: true }), false);
   assert.equal(markerKeys(), 1);
 });
+
+const bytes = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+
+/**
+ * The notes module over a disk that does not take a still's bytes until the
+ * test lets it: `held` lists the writes waiting, and `holding` resolves when
+ * the first one is.
+ */
+function slowStillDisk() {
+  const held = [];
+  let seen;
+  const holding = new Promise((resolve) => { seen = resolve; });
+  const fsp = {
+    ...fs.promises,
+    writeFile: (file, data) => {
+      if (!String(file).endsWith(".jpg.tmp")) return fs.promises.writeFile(file, data);
+      return new Promise((resolve, reject) => {
+        held.push(() => fs.promises.writeFile(file, data).then(resolve, reject));
+        seen();
+      });
+    },
+  };
+  return {
+    held, holding,
+    notes: loadTs("./notes.ts", { "../shared/types.ts": shared, "node:fs/promises": fsp }),
+  };
+}
+
+// Intent, from the request for notes and markers while recording: "Nothing
+// here may pause or stall a recording or lose audio." A still the disk is slow
+// to take must not hold up Stop or Discard.
+test("a still the disk has not taken yet does not hold up the last notes or Stop", { timeout: 20_000 }, async (t) => {
+  const disk = slowStillDisk();
+  const app = recordingApp(t, MLX, {}, { notes: disk.notes });
+  const { id } = await app.invoke("rec:begin");
+  const dir = path.join(app.recordingsDir, id);
+  const stored = () => JSON.parse(fs.readFileSync(path.join(dir, "notes.json"), "utf8"));
+  await app.invoke("rec:append", id, "mic", MIC_CHUNK);
+  await app.invoke("rec:notes", id, { markers: [{ id: 1, t: 65, note: "" }] });
+  const still = app.invoke("rec:still", id, 1, bytes(STILL));
+  await disk.holding;
+
+  // what the recording page sends at Stop: the last typing, then the finish
+  await app.invoke("rec:notes", id, {
+    notes: "Ask Omar which tier the pilot customers are on.",
+    markers: [{ id: 1, t: 65, note: "Pricing slide" }],
+  });
+  const { saved } = await app.invoke("rec:finish", id, {
+    title: "Meeting", createdAt: new Date().toISOString(), durationSec: 200, tracks: ["mic"],
+  });
+  assert.equal(saved.id, id);
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.calls[0][0], "transcribe");
+  assert.deepEqual(stored(), {
+    notes: "Ask Omar which tier the pilot customers are on.",
+    markers: [{ id: 1, t: 65, note: "Pricing slide" }],
+  });
+
+  // the disk takes the still after all: it joins the meeting
+  disk.held[0]();
+  assert.equal(await still, "marker-01.jpg");
+  assert.deepEqual(stored().markers, [{ id: 1, t: 65, note: "Pricing slide", still: "marker-01.jpg" }]);
+  assert.deepEqual(fs.readFileSync(path.join(dir, "marker-01.jpg")), STILL);
+});
+
+test("Discard deletes the take although the disk never takes a still", { timeout: 20_000 }, async (t) => {
+  const disk = slowStillDisk();
+  // Discard gives a still's write a limited wait; here that wait is over at once
+  const app = recordingApp(t, MLX, {}, {
+    notes: disk.notes,
+    globals: { setTimeout: (fn) => setTimeout(fn, 0) },
+  });
+  const { id } = await app.invoke("rec:begin");
+  await app.invoke("rec:append", id, "mic", MIC_CHUNK);
+  await app.invoke("rec:notes", id, { markers: [{ id: 1, t: 65, note: "Pricing slide" }] });
+  const still = app.invoke("rec:still", id, 1, bytes(STILL));
+  await disk.holding;
+
+  assert.equal(await app.invoke("rec:abort", id), null);
+  assert.equal(fs.existsSync(path.join(app.recordingsDir, id)), false);
+  // the write ends later, when the folder is gone: nothing is put back
+  disk.held[0]();
+  await assert.rejects(still, { code: "ENOENT" });
+  assert.equal(fs.existsSync(path.join(app.recordingsDir, id)), false);
+});
+
+/**
+ * An AI tool and the on-device text recognizer as main runs them. `starts`
+ * lists every start of the tool; `onStart` is what a start does: it returns
+ * the tool's reply, throws its failure, or waits on something the test holds.
+ * `whileReading` runs while the text of the stills is being recognized.
+ */
+function aiTool(onStart, whileReading = async () => {}) {
+  const starts = [];
+  const read = [];
+  return {
+    starts, read,
+    provider: {
+      id: "claude", name: "Claude Code", installUrl: "https://claude.com/claude-code",
+      binaryName: "claude", candidatePaths: [], defaultModel: "", supportsImages: true,
+      imageHint: "View each image with the Read tool.",
+      run: async (bin, prompt, opts) => {
+        starts.push({ bin, prompt, opts });
+        return onStart(opts);
+      },
+    },
+    readText: async (files) => {
+      read.push(files);
+      await whileReading();
+      return files.map((file) => ({ file, text: "notarytool submit\nError: HTTP status code: 401." }));
+    },
+  };
+}
+
+// A finished meeting as its folder holds it: transcribed, with a note and one
+// marker with its still.
+function finishedMeeting(app) {
+  const id = "2026-12-21T10-02-41";
+  const dir = path.join(app.recordingsDir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  const write = (name, value) => fs.writeFileSync(path.join(dir, name), JSON.stringify(value));
+  write("meta.json", {
+    id, title: "Atlas 2.4 launch readiness", createdAt: "2026-12-21T10:02:41.000Z",
+    durationSec: 136, tracks: ["mic"], hasTranscript: true, speakers: ["Dana Levi", "Jordan Lee"],
+  });
+  write("transcript.json", [
+    { start: 7.61, end: 10.15, text: "Jordan, where are we on the installer?", speaker: "Dana Levi", cluster: "mic:0" },
+    { start: 10.5, end: 14.87, text: "The installer builds fine, but the signing step failed twice last night.", speaker: "Jordan Lee", cluster: "system:0" },
+    { start: 41.05, end: 45.35, text: "Agreed. Let's ship on Thursday the twelfth instead of Tuesday.", speaker: "Dana Levi", cluster: "mic:0" },
+  ]);
+  write("notes.json", {
+    notes: "Ask Jordan who holds the signing certificate.",
+    markers: [{ id: 1, t: 12.4, note: "Signing failure", still: "marker-01.jpg" }],
+  });
+  fs.writeFileSync(path.join(dir, "marker-01.jpg"), STILL);
+  return { id, dir };
+}
+// a summary as the AI tool returns it
+const SUMMARY_REPLY = JSON.stringify({
+  executiveSummary: "The launch moves to Thursday the twelfth because signing failed twice.",
+  actionItems: [{ owner: "Jordan Lee", text: "Find out who holds the signing certificate" }],
+  keyDecisions: ["Ship on Thursday the twelfth instead of Tuesday"],
+  openQuestions: [],
+});
+const OFFLINE_ON = "Offline mode is on (Settings) - AI polish and summaries are disabled.";
+
+// Intent, from the same request: "In Offline mode stills are saved and nothing
+// is sent." A summary reads its stills for a while and may try twice; Offline
+// mode switched on at either point must keep the AI tool from being started.
+test("Offline mode switched on while a summary's stills are read starts no AI tool", async (t) => {
+  const tool = aiTool(() => SUMMARY_REPLY, () => app.invoke("settings:set", { offlineMode: true }));
+  const app = recordingApp(t, MLX, { offlineMode: false }, { ai: tool });
+  const { id } = finishedMeeting(app);
+  assert.equal((await app.invoke("summary:generate", id)).error, OFFLINE_ON);
+  assert.equal(tool.read.length, 1);
+  assert.equal(tool.starts.length, 0);
+});
+
+test("Offline mode switched on during a summary's failed try with stills does not start the AI tool again", async (t) => {
+  const tool = aiTool(async () => {
+    await app.invoke("settings:set", { offlineMode: true });
+    throw new Error("Could not process image");
+  });
+  const app = recordingApp(t, MLX, { offlineMode: false }, { ai: tool });
+  const { id } = finishedMeeting(app);
+  assert.equal((await app.invoke("summary:generate", id)).error, OFFLINE_ON);
+  assert.equal(tool.starts.length, 1);
+  assert.equal(tool.starts[0].opts.images.files.length, 1);
+});
+
+// Intent, from the same request: "Deleting a meeting deletes its stills." A
+// summary or a question in progress holds a copy of them for the AI tool.
+for (const [job, start] of [
+  ["a summary", (app, id) => app.invoke("summary:generate", id)],
+  ["a question", (app, id) => app.invoke("ask:question", id, "What failed where I marked the signing step?")],
+]) {
+  test(`deleting a meeting removes the copy of its stills that ${job} in progress holds`, { timeout: 20_000 }, async (t) => {
+    let started;
+    const running = new Promise((resolve) => { started = resolve; });
+    let finish;
+    const tool = aiTool(() => new Promise((resolve) => {
+      finish = () => resolve(SUMMARY_REPLY);
+      started();
+    }));
+    const app = recordingApp(t, MLX, { offlineMode: false }, { ai: tool });
+    const { id, dir } = finishedMeeting(app);
+    const done = start(app, id);
+    await running;
+    const copy = tool.starts[0].opts.images;
+    assert.deepEqual(copy.files.map((f) => path.basename(f)), ["marker-01.jpg"]);
+    assert.deepEqual(fs.readFileSync(copy.files[0]), STILL);
+
+    await app.invoke("recordings:delete", id);
+    assert.equal(fs.existsSync(dir), false);
+    assert.equal(fs.existsSync(copy.dir), false);
+    finish();
+    await done;
+  });
+}

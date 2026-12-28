@@ -48,9 +48,16 @@ import { rosterTracks } from "./standInIndex";
 import {
   collectMeetingImages,
   collectScreenContext,
+  removeImageCopies,
   type ScreenContext,
 } from "./screenContext";
-import { notesSettled, readNotes, saveStill, writeNotes } from "./notes";
+import {
+  notesSettled,
+  readNotes,
+  saveStill,
+  stillsSettled,
+  writeNotes,
+} from "./notes";
 import {
   buildTranscriptMd,
   type SpeakerRecord,
@@ -175,8 +182,10 @@ function roomMicArgs(recDir: string): string[] {
 const OFFLINE_ON =
   "Offline mode is on (Settings) - AI polish and summaries are disabled.";
 
-/** the selected AI provider ready to run, or why it can't be (offline mode is
- *  checked by the callers first, so it gates every provider the same way) */
+/** the selected AI provider ready to run, or why it can't be. The callers
+ *  check offline mode first, and every start checks it again: a job gathers
+ *  pictures for a while and may try twice, and the switch can be turned on in
+ *  between. So it gates every provider and every start the same way. */
 async function activeLlm(
   s: Settings,
 ): Promise<{ llm: Llm } | { error: string }> {
@@ -186,7 +195,30 @@ async function activeLlm(
     return {
       error: `${provider.name} CLI not found. Install it and sign in (${provider.installUrl.replace(/^https?:\/\//, "")}), or set its path in Settings.`,
     };
-  return { llm: { provider, bin, model } };
+  const guarded: Llm["provider"] = {
+    ...provider,
+    run: async (...start) => {
+      if (loadSettings().offlineMode) throw new Error(OFFLINE_ON);
+      return provider.run(...start);
+    },
+  };
+  return { llm: { provider: guarded, bin, model } };
+}
+
+// how long Discard waits for a still whose bytes are still being written
+// before it removes the folder anyway
+const DISCARD_STILL_WAIT_MS = 2000;
+
+/** resolves when `job` ends or `ms` have passed, whichever is first */
+function settledWithin(job: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    job.then(done, done);
+  });
 }
 
 /** run `fn` with screen context: the caller's, or (when none was passed) one
@@ -267,7 +299,9 @@ async function summarizeAndSave(
   try {
     const notes = await readNotes(dir);
     const summary = await withScreen(dir, screen, async (sc) => {
-      const images = await collectMeetingImages(dir, s, sc);
+      // read now, not at the start: Offline mode may have been switched on
+      // while the automatic screenshots were being extracted
+      const images = await collectMeetingImages(dir, notes, loadSettings(), sc);
       try {
         return await generateSummary(active.llm, {
           title: meta.title,
@@ -1011,9 +1045,14 @@ export function registerIpc(win: BrowserWindow): void {
       await restoreOutputDevice();
       await closeStreams(id);
       const base = loadSettings().recordingsDir;
-      // a still being written now would be put back into the removed folder
+      const dir = path.join(base, id);
+      // a note or still being written now would be put back into the removed
+      // folder; a still a stuck disk is holding is not waited for beyond its limit
       openSessions.delete(id);
-      await notesSettled(path.join(base, id));
+      await Promise.all([
+        notesSettled(dir),
+        settledWithin(stillsSettled(dir), DISCARD_STILL_WAIT_MS),
+      ]);
       return removeSessionFolder(base, id);
     },
   );
@@ -1085,8 +1124,11 @@ export function registerIpc(win: BrowserWindow): void {
         ...(initial === "local" ? {} : { shareIntent: initial }),
       };
       const recDir = path.join(loadSettings().recordingsDir, id);
-      // no note or still is accepted from here on; the ones already being
-      // written land before the meeting is handed to transcription
+      // No note or still is accepted from here on. Notes already being saved
+      // land before the meeting is handed to transcription. A still whose
+      // bytes are still being written is not waited for here: the recording
+      // page gave it its one deadline before it asked to finish, and it joins
+      // the meeting when it lands.
       openSessions.delete(id);
       try {
         await closeStreams(id);
@@ -1169,6 +1211,8 @@ export function registerIpc(win: BrowserWindow): void {
     } catch {
       await fsp.rm(dir, { recursive: true, force: true });
     }
+    // its pictures copied out for a summary or a question in progress go too
+    await removeImageCopies(dir);
   });
 
   ipcMain.handle("recordings:reveal", async (_e, id: string) => {
@@ -1491,9 +1535,10 @@ export function registerIpc(win: BrowserWindow): void {
           // notes and stills are kept only with this Mac's own recordings
           const own = recordingFolder(loadSettings().recordingsDir, id);
           const notes = own ? await readNotes(own) : null;
-          const images = own
-            ? await collectMeetingImages(own, loadSettings(), null)
-            : null;
+          const images =
+            own && notes
+              ? await collectMeetingImages(own, notes, loadSettings(), null)
+              : null;
           return {
             title: meta.title,
             createdAt: meta.createdAt,
