@@ -45,6 +45,7 @@ const replies = {
   "recordings:list": [recording],
   "recordings:folder": null,
   "summary:get": null,
+  "notes:get": { notes: "", markers: [] },
   "speakers:get": [],
   "share:state": { mode: "local", canShare: false, reason: "No shared library configured." },
   "transcript:segments": segments,
