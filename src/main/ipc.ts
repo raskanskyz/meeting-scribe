@@ -55,6 +55,7 @@ import {
   notesSettled,
   readNotes,
   saveStill,
+  stillsInProgress,
   stillsSettled,
   writeNotes,
 } from "./notes";
@@ -217,6 +218,9 @@ async function activeLlm(
 // how long Discard waits for notes and stills still being written before it
 // removes the folder anyway
 const DISCARD_WAIT_MS = 2000;
+// how long a summary waits for marker stills still being written before it is
+// made without them
+const SUMMARY_STILL_WAIT_MS = 5000;
 
 /** resolves when `job` ends or `ms` have passed, whichever is first */
 function settledWithin(job: Promise<unknown>, ms: number): Promise<void> {
@@ -306,7 +310,14 @@ async function summarizeAndSave(
   if (!meta || !segs?.length)
     return { error: "Transcribe this recording first." };
   try {
+    await settledWithin(stillsSettled(dir), SUMMARY_STILL_WAIT_MS);
+    // Listed before the notes are read: a still that lands in between is in
+    // the notes then, and is not counted as missed.
+    const unsaved = stillsInProgress(dir);
     const notes = await readNotes(dir);
+    const stillsMissed = notes.markers.filter(
+      (m) => !m.still && unsaved.includes(m.id),
+    ).length;
     const summary = await withScreen(dir, screen, async (sc) => {
       // read now, not at the start: Offline mode may have been switched on
       // while the automatic screenshots were being extracted
@@ -324,7 +335,12 @@ async function summarizeAndSave(
         await images?.cleanup().catch(() => {});
       }
     });
-    return { summary: await saveSummary(dir, summary) };
+    return {
+      summary: await saveSummary(
+        dir,
+        stillsMissed ? { ...summary, stillsMissed } : summary,
+      ),
+    };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }

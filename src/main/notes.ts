@@ -171,11 +171,16 @@ export function isStillJpeg(jpeg: Uint8Array): boolean {
 // Stills whose bytes are on their way to disk, by folder. They are written
 // outside the folder's turn: a slow disk can hold one for seconds, and the
 // last notes save at Stop must not queue behind it.
-const writing = new Map<string, Set<Promise<unknown>>>();
+const writing = new Map<string, Map<Promise<unknown>, number>>();
 
 /** Resolves once every still handed to this folder so far is stored or given up. */
 export const stillsSettled = (dir: string): Promise<void> =>
-  Promise.allSettled([...(writing.get(dir) ?? [])]).then(() => {});
+  Promise.allSettled([...(writing.get(dir)?.keys() ?? [])]).then(() => {});
+
+/** The markers of this folder whose still is not stored or given up yet. */
+export const stillsInProgress = (dir: string): number[] => [
+  ...(writing.get(dir)?.values() ?? []),
+];
 
 /**
  * Stores one marker's still and returns its file name, or null when it is not
@@ -208,8 +213,8 @@ export function saveStill(
       return name;
     });
   })();
-  const mine = writing.get(dir) ?? new Set();
-  writing.set(dir, mine.add(job));
+  const mine = writing.get(dir) ?? new Map<Promise<unknown>, number>();
+  writing.set(dir, mine.set(job, markerId));
   const done = (): void => {
     mine.delete(job);
     if (!mine.size && writing.get(dir) === mine) writing.delete(dir);

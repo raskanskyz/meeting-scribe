@@ -644,6 +644,12 @@ function aiTool(onStart, whileReading = async () => {}) {
   };
 }
 
+const TRANSCRIPT = [
+  { start: 7.61, end: 10.15, text: "Jordan, where are we on the installer?", speaker: "Dana Levi", cluster: "mic:0" },
+  { start: 10.5, end: 14.87, text: "The installer builds fine, but the signing step failed twice last night.", speaker: "Jordan Lee", cluster: "system:0" },
+  { start: 41.05, end: 45.35, text: "Agreed. Let's ship on Thursday the twelfth instead of Tuesday.", speaker: "Dana Levi", cluster: "mic:0" },
+];
+
 // A finished meeting as its folder holds it: transcribed, with a note and one
 // marker with its still.
 function finishedMeeting(app) {
@@ -655,11 +661,7 @@ function finishedMeeting(app) {
     id, title: "Atlas 2.4 launch readiness", createdAt: "2026-12-21T10:02:41.000Z",
     durationSec: 136, tracks: ["mic"], hasTranscript: true, speakers: ["Dana Levi", "Jordan Lee"],
   });
-  write("transcript.json", [
-    { start: 7.61, end: 10.15, text: "Jordan, where are we on the installer?", speaker: "Dana Levi", cluster: "mic:0" },
-    { start: 10.5, end: 14.87, text: "The installer builds fine, but the signing step failed twice last night.", speaker: "Jordan Lee", cluster: "system:0" },
-    { start: 41.05, end: 45.35, text: "Agreed. Let's ship on Thursday the twelfth instead of Tuesday.", speaker: "Dana Levi", cluster: "mic:0" },
-  ]);
+  write("transcript.json", TRANSCRIPT);
   write("notes.json", {
     notes: "Ask Jordan who holds the signing certificate.",
     markers: [{ id: 1, t: 12.4, note: "Signing failure", still: "marker-01.jpg" }],
@@ -757,3 +759,56 @@ for (const [job, start] of JOBS) {
     assert.equal(tool.starts[0].opts.images.files.length, 1);
   });
 }
+
+// Intent, decided for the same request: a summary waits briefly for a marker's
+// still that is still being saved, and says when one missed it; making the
+// summary again then uses the still.
+/** A recorded and transcribed meeting whose one marker's still the disk has not taken yet. */
+async function meetingWithStillOnItsWay(t, parts = {}) {
+  const disk = slowDisk(STILL_BYTES);
+  const tool = aiTool(() => SUMMARY_REPLY);
+  const app = recordingApp(t, MLX, { offlineMode: false }, { notes: disk.notes, ai: tool, ...parts });
+  const { id } = await app.invoke("rec:begin");
+  const dir = path.join(app.recordingsDir, id);
+  await app.invoke("rec:append", id, "mic", MIC_CHUNK);
+  await app.invoke("rec:notes", id, { markers: [{ id: 1, t: 12.4, note: "Signing failure" }] });
+  const still = app.invoke("rec:still", id, 1, bytes(STILL));
+  await disk.holding;
+  await app.invoke("rec:finish", id, {
+    title: "Meeting", createdAt: "2026-12-21T10:02:41.000Z", durationSec: 136, tracks: ["mic"],
+  });
+  fs.writeFileSync(path.join(dir, "transcript.json"), JSON.stringify(TRANSCRIPT));
+  const saved = () => JSON.parse(fs.readFileSync(path.join(dir, "summary.json"), "utf8"));
+  return { app, tool, disk, id, still, saved };
+}
+
+test("a summary waits for a still the disk takes a moment later, and uses it", { timeout: 20_000 }, async (t) => {
+  const m = await meetingWithStillOnItsWay(t);
+  const summary = m.app.invoke("summary:generate", m.id);
+  // the disk takes the still 200 ms into the summary's wait of five seconds
+  setTimeout(m.disk.held[0], 200);
+  const { summary: made } = await summary;
+  assert.equal(m.tool.starts.length, 1);
+  assert.equal(m.tool.starts[0].opts.images.files.length, 1);
+  assert.equal("stillsMissed" in made, false);
+  assert.equal("stillsMissed" in m.saved(), false);
+});
+
+test("a summary made while the disk still holds a still goes without it and says so, and the next one uses it", { timeout: 20_000 }, async (t) => {
+  // the summary's wait for the still is over at once
+  const m = await meetingWithStillOnItsWay(t, { globals: { setTimeout: (fn) => setTimeout(fn, 0) } });
+  const { summary: first } = await m.app.invoke("summary:generate", m.id);
+  assert.equal(first.stillsMissed, 1);
+  assert.equal(m.saved().stillsMissed, 1);
+  assert.equal(m.tool.starts.length, 1);
+  assert.equal(m.tool.starts[0].opts.images, undefined);
+  assert.match(m.tool.starts[0].prompt, /Signing failure/);
+
+  // the disk takes the still after all
+  m.disk.held[0]();
+  assert.equal(await m.still, "marker-01.jpg");
+  const { summary: second } = await m.app.invoke("summary:generate", m.id);
+  assert.equal(m.tool.starts[1].opts.images.files.length, 1);
+  assert.equal("stillsMissed" in second, false);
+  assert.equal("stillsMissed" in m.saved(), false);
+});

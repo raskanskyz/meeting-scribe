@@ -225,6 +225,9 @@ export interface MeetingSummary {
   /** AI tool that wrote it; absent on summaries from before providers = Claude Code */
   provider?: string;
   generatedAt: string;
+  /** markers whose still had not finished saving when this summary was made,
+   *  so it was written without those stills; absent when there were none */
+  stillsMissed?: number;
 }
 
 export type ProviderId = "claude" | "codex";
