@@ -300,7 +300,9 @@ marker's time and note go with the summary as text, and a question gets the
 same notes, markers and stills. In offline mode the stills
 and notes are still saved and nothing is sent. Deleting a meeting, or
 discarding a recording, deletes its stills with it, and deleting a meeting also
-removes the temp copy a summary or a question in progress is using.
+removes the temp copy a summary or a question in progress is using. A summary
+or a question that had not reached the AI tool yet, or was about to try a
+second time, then sends nothing.
 
 **Pairing a phone opens a listener on your Mac.** While at least one phone is
 paired, the app accepts HTTPS requests on port 47913 from your local network. A

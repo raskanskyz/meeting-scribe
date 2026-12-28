@@ -181,13 +181,19 @@ function roomMicArgs(recDir: string): string[] {
 
 const OFFLINE_ON =
   "Offline mode is on (Settings) - AI polish and summaries are disabled.";
+const MEETING_GONE =
+  "This meeting is no longer on this Mac, so nothing was sent to the AI tool.";
 
 /** the selected AI provider ready to run, or why it can't be. The callers
  *  check offline mode first, and every start checks it again: a job gathers
  *  pictures for a while and may try twice, and the switch can be turned on in
- *  between. So it gates every provider and every start the same way. */
+ *  between. So it gates every provider and every start the same way.
+ *  `folders` are the meeting folders the job reads; a start is refused once
+ *  one of them is gone, so a meeting deleted, or moved off this Mac, while its
+ *  job was preparing or between two tries sends nothing more. */
 async function activeLlm(
   s: Settings,
+  folders: () => string[] = () => [],
 ): Promise<{ llm: Llm } | { error: string }> {
   const { provider, override, model } = selected(s);
   const bin = await detect(provider, override);
@@ -199,6 +205,8 @@ async function activeLlm(
     ...provider,
     run: async (...start) => {
       if (loadSettings().offlineMode) throw new Error(OFFLINE_ON);
+      if (!folders().every((dir) => fs.existsSync(dir)))
+        throw new Error(MEETING_GONE);
       return provider.run(...start);
     },
   };
@@ -243,7 +251,7 @@ async function lintAndSave(
 ): Promise<LintResult> {
   const s = loadSettings();
   if (s.offlineMode) return { error: OFFLINE_ON };
-  const active = await activeLlm(s);
+  const active = await activeLlm(s, () => [dir]);
   if ("error" in active) return active;
   const metaPath = path.join(dir, "meta.json");
   const meta = await readJson<RecordingMeta>(metaPath);
@@ -288,7 +296,7 @@ async function summarizeAndSave(
 ): Promise<SummaryResult> {
   const s = loadSettings();
   if (s.offlineMode) return { error: OFFLINE_ON };
-  const active = await activeLlm(s);
+  const active = await activeLlm(s, () => [dir]);
   if ("error" in active) return active;
   const meta = await readJson<RecordingMeta>(path.join(dir, "meta.json"));
   const segs = await readJson<TranscriptSegment[]>(
@@ -1518,13 +1526,16 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle(
     "ask:question",
-    (_e, id: string, question: string): Promise<AskResult> =>
-      answerQuestion(question, {
+    (_e, id: string, question: string): Promise<AskResult> => {
+      // the folders this question reads, known once the meeting is read
+      const read: string[] = [];
+      return answerQuestion(question, {
         offline: () => loadSettings().offlineMode,
-        llm: () => activeLlm(loadSettings()),
+        llm: () => activeLlm(loadSettings(), () => read),
         meeting: async () => {
           const dir = typeof id === "string" ? share.dirFor(id) : null;
           if (!dir) return null;
+          read.push(dir);
           const [meta, segments] = await Promise.all([
             readJson<RecordingMeta>(path.join(dir, "meta.json")),
             readJson<TranscriptSegment[]>(path.join(dir, "transcript.json")),
@@ -1532,6 +1543,7 @@ export function registerIpc(win: BrowserWindow): void {
           if (!meta || !Array.isArray(segments) || !segments.length) return null;
           // notes and stills are kept only with this Mac's own recordings
           const own = recordingFolder(loadSettings().recordingsDir, id);
+          if (own) read.push(own);
           const notes = own ? await readNotes(own) : null;
           const images =
             own && notes
@@ -1547,7 +1559,8 @@ export function registerIpc(win: BrowserWindow): void {
             release: async () => images?.cleanup(),
           };
         },
-      }),
+      });
+    },
   );
 
   ipcMain.handle("transcribe:start", (_e, id: string, language?: string) => {

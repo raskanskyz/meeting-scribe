@@ -145,7 +145,9 @@ function recordingApp(t, model, settings = {}, parts = {}) {
       "./actionItems": actionItems,
     } : {}),
   };
-  const module = { exports: loadTs("./ipc.ts", mocks, parts.globals) };
+  // The modules around ipc.ts are loaded here, outside its own context, and
+  // tell an error by `instanceof Error`; in the app they share one Error.
+  const module = { exports: loadTs("./ipc.ts", mocks, { Error, ...parts.globals }) };
   module.exports.registerIpc({
     isDestroyed: () => false, setTitle: () => {}, setProgressBar: () => {},
     webContents: {
@@ -700,10 +702,11 @@ test("Offline mode switched on during a summary's failed try with stills does no
 
 // Intent, from the same request: "Deleting a meeting deletes its stills." A
 // summary or a question in progress holds a copy of them for the AI tool.
-for (const [job, start] of [
+const JOBS = [
   ["a summary", (app, id) => app.invoke("summary:generate", id)],
   ["a question", (app, id) => app.invoke("ask:question", id, "What failed where I marked the signing step?")],
-]) {
+];
+for (const [job, start] of JOBS) {
   test(`deleting a meeting removes the copy of its stills that ${job} in progress holds`, { timeout: 20_000 }, async (t) => {
     let started;
     const running = new Promise((resolve) => { started = resolve; });
@@ -725,5 +728,32 @@ for (const [job, start] of [
     assert.equal(fs.existsSync(copy.dir), false);
     finish();
     await done;
+  });
+}
+
+// Intent, from the review of the same request: once a meeting is deleted,
+// nothing of it is sent any more - not by a summary or a question that was
+// still reading its stills, and not by the second try after a failed one.
+const MEETING_GONE = "This meeting is no longer on this Mac, so nothing was sent to the AI tool.";
+for (const [job, start] of JOBS) {
+  test(`${job} whose meeting is deleted while its stills are read starts no AI tool`, async (t) => {
+    const tool = aiTool(() => SUMMARY_REPLY, () => app.invoke("recordings:delete", id));
+    const app = recordingApp(t, MLX, { offlineMode: false }, { ai: tool });
+    const { id } = finishedMeeting(app);
+    assert.equal((await start(app, id)).error, MEETING_GONE);
+    assert.equal(tool.read.length, 1);
+    assert.equal(tool.starts.length, 0);
+  });
+
+  test(`${job} whose meeting is deleted during a failed try with stills does not start the AI tool again`, async (t) => {
+    const tool = aiTool(async () => {
+      await app.invoke("recordings:delete", id);
+      throw new Error("Could not process image");
+    });
+    const app = recordingApp(t, MLX, { offlineMode: false }, { ai: tool });
+    const { id } = finishedMeeting(app);
+    assert.equal((await start(app, id)).error, MEETING_GONE);
+    assert.equal(tool.starts.length, 1);
+    assert.equal(tool.starts[0].opts.images.files.length, 1);
   });
 }
