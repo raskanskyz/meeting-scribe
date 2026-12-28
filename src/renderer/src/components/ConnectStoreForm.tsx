@@ -42,7 +42,7 @@ export default function ConnectStoreForm({ existing, offline, role = "library", 
   const [testing, setTesting] = useState(false);
   // a result belongs to the exact inputs it tested; any edit makes it obsolete
   const [tested, setTested] = useState<{ inputs: string; result: StoreTestResult } | null>(null);
-  const [error, setError] = useState("");
+  const [saveError, setSaveError] = useState<{ inputs: string; message: string } | null>(null);
 
   const inputs = JSON.stringify([
     endpoint,
@@ -55,6 +55,7 @@ export default function ConnectStoreForm({ existing, offline, role = "library", 
   const inputsNow = useRef(inputs);
   inputsNow.current = inputs;
   const result = tested?.inputs === inputs ? tested.result : null;
+  const error = saveError?.inputs === inputs ? saveError.message : "";
 
   const keys: StoreKeys | undefined = replaceKeys ? { accessKeyId: accessKeyId.trim(), secretAccessKey } : undefined;
   const complete =
@@ -91,12 +92,13 @@ export default function ConnectStoreForm({ existing, offline, role = "library", 
   };
 
   const save = async () => {
-    setError("");
+    setSaveError(null);
     try {
       const { id: _id, ...rest } = config();
       onSaved(await api.storeSave(existing ? { ...rest, id: existing.id } : rest, keys));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      setSaveError({ inputs, message: message.replace(/^Error invoking remote method 'store:save': (?:\w+Error: |Error: )?/, "") });
     }
   };
 
@@ -188,7 +190,7 @@ export default function ConnectStoreForm({ existing, offline, role = "library", 
       <p className="hint store-status" role="status" aria-live="polite">
         {result?.ok && <span className="badge ok">Connected - wrote, read and deleted a test object</span>}
         {result && !result.ok && <span className="store-error">{result.error}</span>}
-        {error && <span className="store-error">{error}</span>}
+        {error && (result?.ok !== false || result.error !== error) && <span className="store-error">{error}</span>}
       </p>
       {offline && <p className="hint">Offline mode is on, so Test connection is unavailable. Switch it off under Privacy to test.</p>}
     </form>

@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { sha256Hex, signRequest, uriEncode } from "./sigv4.ts";
 import {
   assertValidKey,
@@ -79,6 +80,16 @@ export function assertS3Target(endpoint: string, bucket: string, pathStyle?: boo
     throw new StoreError("failed", "A bucket name can only hold letters, numbers, dots, hyphens and underscores.");
 }
 
+// Form validation only: some previously saved endpoints may work as configured.
+export function assertS3ServiceEndpoint(endpoint?: string, bucket?: string): void {
+  if (!endpoint || !bucket) return;
+  const url = endpointUrl(endpoint);
+  const prefix = `${bucket.toLowerCase()}.`;
+  if (isIP(url.hostname) || !url.hostname.startsWith(prefix) || url.hostname.length === prefix.length) return;
+  const service = `${url.protocol}//${url.host.slice(prefix.length)}`;
+  throw new StoreError("failed", `The endpoint already includes the bucket name. Use ${service} as the endpoint and keep ${bucket} in the Bucket field.`);
+}
+
 export function s3Store(cfg: S3Config): Store {
   assertS3Target(cfg.endpoint, cfg.bucket, cfg.pathStyle);
   const endpoint = endpointUrl(cfg.endpoint);
@@ -139,11 +150,13 @@ export function s3Store(cfg: S3Config): Store {
     return { status: res.status, bytes, body: new TextDecoder().decode(bytes), headers: res.headers };
   }
 
-  function fail(res: { status: number; body: string }, what: string): StoreError {
+  function fail(res: { status: number; body: string }, what: string, missingKeyHint?: string): StoreError {
     const code = tag(res.body, "Code");
     const message = tag(res.body, "Message");
     const detail = code ? `${code}${message ? `: ${message}` : ""}` : `HTTP ${res.status}`;
-    const reason = code && HINTS[code] ? `${HINTS[code]} (${code})` : detail;
+    const reason = code === "NoSuchKey" && missingKeyHint
+      ? missingKeyHint
+      : code && HINTS[code] ? `${HINTS[code]} (${code})` : detail;
     if (res.status >= 300 && res.status < 400)
       return new StoreError("failed", `${what}: the endpoint redirected the request; check the endpoint and region`);
     const denied = res.status === 401 || res.status === 403;
@@ -164,7 +177,8 @@ export function s3Store(cfg: S3Config): Store {
       do {
         const q = `?list-type=2&prefix=${uriEncode(rootPrefix + prefix)}${token ? `&continuation-token=${uriEncode(token)}` : ""}`;
         const res = await send("GET", urlFor(undefined, q));
-        if (res.status !== 200) throw fail(res, "Listing the store");
+        if (res.status !== 200) throw fail(res, "Listing the store",
+          "the server looked for a file instead of listing the bucket. Check the endpoint, bucket name and Path-style addressing setting (NoSuchKey).");
         for (const m of res.body.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
           const key = tag(m[1], "Key")!;
           yield entryOf(key.slice(rootPrefix.length), tag(m[1], "Size") ?? null, tag(m[1], "ETag") ?? null, tag(m[1], "LastModified") ?? null);
