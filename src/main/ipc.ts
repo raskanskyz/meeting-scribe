@@ -205,9 +205,9 @@ async function activeLlm(
   return { llm: { provider: guarded, bin, model } };
 }
 
-// how long Discard waits for a still whose bytes are still being written
-// before it removes the folder anyway
-const DISCARD_STILL_WAIT_MS = 2000;
+// how long Discard waits for notes and stills still being written before it
+// removes the folder anyway
+const DISCARD_WAIT_MS = 2000;
 
 /** resolves when `job` ends or `ms` have passed, whichever is first */
 function settledWithin(job: Promise<unknown>, ms: number): Promise<void> {
@@ -1047,12 +1047,12 @@ export function registerIpc(win: BrowserWindow): void {
       const base = loadSettings().recordingsDir;
       const dir = path.join(base, id);
       // a note or still being written now would be put back into the removed
-      // folder; a still a stuck disk is holding is not waited for beyond its limit
+      // folder; one a stuck disk is holding is not waited for beyond the limit
       openSessions.delete(id);
-      await Promise.all([
-        notesSettled(dir),
-        settledWithin(stillsSettled(dir), DISCARD_STILL_WAIT_MS),
-      ]);
+      await settledWithin(
+        Promise.all([notesSettled(dir), stillsSettled(dir)]),
+        DISCARD_WAIT_MS,
+      );
       return removeSessionFolder(base, id);
     },
   );
@@ -1124,15 +1124,13 @@ export function registerIpc(win: BrowserWindow): void {
         ...(initial === "local" ? {} : { shareIntent: initial }),
       };
       const recDir = path.join(loadSettings().recordingsDir, id);
-      // No note or still is accepted from here on. Notes already being saved
-      // land before the meeting is handed to transcription. A still whose
-      // bytes are still being written is not waited for here: the recording
-      // page gave it its one deadline before it asked to finish, and it joins
-      // the meeting when it lands.
+      // No note or still is accepted from here on, and none still being
+      // written is waited for: the recording page gave its last save and its
+      // stills their one deadline before it asked to finish. A write that
+      // lands later joins the meeting then.
       openSessions.delete(id);
       try {
         await closeStreams(id);
-        await notesSettled(recDir);
         await fsp.writeFile(
           path.join(recDir, "meta.json"),
           JSON.stringify(full, null, 2),

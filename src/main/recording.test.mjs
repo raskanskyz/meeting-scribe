@@ -477,19 +477,23 @@ test("⌘M flags a moment while recording, and is left to macOS otherwise", asyn
 
 const bytes = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
 
+// the files a write goes to before it takes its final name
+const STILL_BYTES = ".jpg.tmp";
+const NOTES_TEXT = "notes.json.tmp";
+
 /**
- * The notes module over a disk that does not take a still's bytes until the
- * test lets it: `held` lists the writes waiting, and `holding` resolves when
- * the first one is.
+ * The notes module over a disk that does not take one kind of write until the
+ * test lets it, a still's bytes or the text of notes.json: `held` lists the
+ * writes waiting, and `holding` resolves when the first one is.
  */
-function slowStillDisk() {
+function slowDisk(kind) {
   const held = [];
   let seen;
   const holding = new Promise((resolve) => { seen = resolve; });
   const fsp = {
     ...fs.promises,
     writeFile: (file, data) => {
-      if (!String(file).endsWith(".jpg.tmp")) return fs.promises.writeFile(file, data);
+      if (!String(file).endsWith(kind)) return fs.promises.writeFile(file, data);
       return new Promise((resolve, reject) => {
         held.push(() => fs.promises.writeFile(file, data).then(resolve, reject));
         seen();
@@ -506,7 +510,7 @@ function slowStillDisk() {
 // here may pause or stall a recording or lose audio." A still the disk is slow
 // to take must not hold up Stop or Discard.
 test("a still the disk has not taken yet does not hold up the last notes or Stop", { timeout: 20_000 }, async (t) => {
-  const disk = slowStillDisk();
+  const disk = slowDisk(STILL_BYTES);
   const app = recordingApp(t, MLX, {}, { notes: disk.notes });
   const { id } = await app.invoke("rec:begin");
   const dir = path.join(app.recordingsDir, id);
@@ -540,7 +544,7 @@ test("a still the disk has not taken yet does not hold up the last notes or Stop
 });
 
 test("Discard deletes the take although the disk never takes a still", { timeout: 20_000 }, async (t) => {
-  const disk = slowStillDisk();
+  const disk = slowDisk(STILL_BYTES);
   // Discard gives a still's write a limited wait; here that wait is over at once
   const app = recordingApp(t, MLX, {}, {
     notes: disk.notes,
@@ -557,6 +561,56 @@ test("Discard deletes the take although the disk never takes a still", { timeout
   // the write ends later, when the folder is gone: nothing is put back
   disk.held[0]();
   await assert.rejects(still, { code: "ENOENT" });
+  assert.equal(fs.existsSync(path.join(app.recordingsDir, id)), false);
+});
+
+// Intent, from the review of the same request: Stop and Discard must not wait
+// on the notes file either. The recording page stops waiting for its last save
+// after two seconds and asks to finish; the write itself may still be stuck.
+test("notes the disk has not taken yet do not hold up Stop", { timeout: 20_000 }, async (t) => {
+  const disk = slowDisk(NOTES_TEXT);
+  const app = recordingApp(t, MLX, {}, { notes: disk.notes });
+  const { id } = await app.invoke("rec:begin");
+  const dir = path.join(app.recordingsDir, id);
+  await app.invoke("rec:append", id, "mic", MIC_CHUNK);
+  const last = {
+    notes: "Ask Omar which tier the pilot customers are on.",
+    markers: [{ id: 1, t: 65, note: "Pricing slide" }],
+  };
+  const save = app.invoke("rec:notes", id, last);
+  await disk.holding;
+
+  const { saved } = await app.invoke("rec:finish", id, {
+    title: "Meeting", createdAt: new Date().toISOString(), durationSec: 200, tracks: ["mic"],
+  });
+  assert.equal(saved.id, id);
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.calls[0][0], "transcribe");
+  assert.equal(fs.existsSync(path.join(dir, "notes.json")), false);
+
+  // the disk takes the notes after all: they join the meeting
+  disk.held[0]();
+  await save;
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "notes.json"), "utf8")), last);
+});
+
+test("Discard deletes the take although the disk never takes the notes", { timeout: 20_000 }, async (t) => {
+  const disk = slowDisk(NOTES_TEXT);
+  // Discard gives writes in progress a limited wait; here that wait is over at once
+  const app = recordingApp(t, MLX, {}, {
+    notes: disk.notes,
+    globals: { setTimeout: (fn) => setTimeout(fn, 0) },
+  });
+  const { id } = await app.invoke("rec:begin");
+  await app.invoke("rec:append", id, "mic", MIC_CHUNK);
+  const save = app.invoke("rec:notes", id, { markers: [{ id: 1, t: 65, note: "Pricing slide" }] });
+  await disk.holding;
+
+  assert.equal(await app.invoke("rec:abort", id), null);
+  assert.equal(fs.existsSync(path.join(app.recordingsDir, id)), false);
+  // the write ends later, when the folder is gone: nothing is put back
+  disk.held[0]();
+  await assert.rejects(save, { code: "ENOENT" });
   assert.equal(fs.existsSync(path.join(app.recordingsDir, id)), false);
 });
 
