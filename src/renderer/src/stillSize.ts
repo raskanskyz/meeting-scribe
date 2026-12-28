@@ -1,5 +1,4 @@
-/** the widest a marker's still is saved; a wider screen is scaled down to it */
-export const STILL_MAX_WIDTH = 1280;
+import { STILL_MAX_WIDTH } from "../../shared/types.ts";
 
 /** The size a frame is saved at: its own, or scaled to `max` wide in proportion. */
 export function stillSize(

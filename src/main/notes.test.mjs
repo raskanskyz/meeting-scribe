@@ -16,6 +16,12 @@ const JPEG = fs.readFileSync(
 );
 // the first bytes of any PNG file
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+// the same icon saved by sips 8 pixels high and 1280 wide, the widest a still
+// is captured, and one pixel wider than that
+const fixture = (name) =>
+  fs.readFileSync(new URL(`../../tests/fixtures/${name}`, import.meta.url));
+const FULL_WIDTH = fixture("still-1280-wide.jpg");
+const TOO_WIDE = fixture("still-1281-wide.jpg");
 
 const folder = () => fs.mkdtempSync(path.join(os.tmpdir(), "notes-"));
 const stored = (dir) =>
@@ -57,6 +63,33 @@ test("bytes that are not a JPEG, or that belong to no listed marker, are not sto
   assert.equal(await saveStill(dir, 1, PNG), null);
   assert.equal(await saveStill(dir, 7, JPEG), null);
   assert.deepEqual(fs.readdirSync(dir), ["notes.json"]);
+});
+
+// Intent, from the same request: a still is "a JPEG at most 1280 pixels wide".
+test("a still as wide as the limit is stored; a wider one and a cut-off one are not", async () => {
+  const dir = folder();
+  await writeNotes(dir, {
+    markers: [
+      { id: 1, t: 65, note: "" },
+      { id: 2, t: 187.3, note: "" },
+      { id: 3, t: 201, note: "" },
+    ],
+  });
+  assert.equal(await saveStill(dir, 1, FULL_WIDTH), "marker-01.jpg");
+  assert.equal(await saveStill(dir, 2, TOO_WIDE), null);
+  // the first 500 of the still's 795 bytes, as a write that stopped early leaves them
+  assert.equal(await saveStill(dir, 3, JPEG.subarray(0, 500)), null);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["marker-01.jpg", "notes.json"]);
+});
+
+test("a marker removed while its still is being stored leaves no still behind", async () => {
+  const dir = folder();
+  await writeNotes(dir, { markers: [{ id: 1, t: 65, note: "Pricing slide" }] });
+  // as the recording page sends them when a marker is added and removed at once
+  const still = saveStill(dir, 1, JPEG);
+  await writeNotes(dir, { markers: [] });
+  assert.equal(await still, null);
+  assert.deepEqual(fs.readdirSync(dir), []);
 });
 
 test("a marker cannot be made to name a file the app did not save for it", async () => {

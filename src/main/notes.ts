@@ -4,6 +4,7 @@ import {
   MARKER_NOTE_MAX_CHARS,
   MARKERS_MAX,
   NOTES_MAX_CHARS,
+  STILL_MAX_WIDTH,
 } from "../shared/types.ts";
 import type { Marker, MeetingNotes } from "../shared/types.ts";
 
@@ -102,7 +103,10 @@ function inTurn<T>(dir: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Resolves once every write asked of this folder so far has ended. */
+/**
+ * Resolves once every change to notes.json asked of this folder so far has
+ * ended. A still's bytes are written outside that queue: see stillsSettled.
+ */
 export const notesSettled = (dir: string): Promise<void> =>
   tails.get(dir) ?? Promise.resolve();
 
@@ -136,22 +140,90 @@ export function writeNotes(dir: string, raw: unknown): Promise<MeetingNotes> {
 }
 
 /**
+ * Whether these bytes are one whole JPEG no wider than a still is captured:
+ * the header segments are walked to the frame size and the picture must run
+ * to its end mark, so a cut-off or oversized file is never stored as a still.
+ * Nothing is decoded; the walk reads a few bytes of each header segment.
+ */
+export function isStillJpeg(jpeg: Uint8Array): boolean {
+  const n = jpeg.byteLength;
+  if (n < 4 || n > MAX_STILL_BYTES) return false;
+  if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8) return false;
+  if (jpeg[n - 2] !== 0xff || jpeg[n - 1] !== 0xd9) return false;
+  let framed = false;
+  for (let at = 2; at + 4 <= n; ) {
+    if (jpeg[at] !== 0xff) return false;
+    const kind = jpeg[at + 1];
+    // FF may be repeated as padding before a segment's kind
+    if (kind === 0xff) {
+      at += 1;
+      continue;
+    }
+    // kinds that carry no length never come before the picture's data
+    if (kind <= 0x01 || (kind >= 0xd0 && kind <= 0xd9)) return false;
+    const size = (jpeg[at + 2] << 8) | jpeg[at + 3];
+    if (size < 2 || at + 2 + size > n) return false;
+    // the picture's data starts here; a frame size must have come first
+    if (kind === 0xda) return framed;
+    // C0-CF are frame headers, but for C4, C8 and CC, which are tables
+    if (kind >= 0xc0 && kind <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(kind)) {
+      if (size < 8) return false;
+      const height = (jpeg[at + 5] << 8) | jpeg[at + 6];
+      const width = (jpeg[at + 7] << 8) | jpeg[at + 8];
+      if (height < 1 || width < 1 || width > STILL_MAX_WIDTH) return false;
+      framed = true;
+    }
+    at += 2 + size;
+  }
+  return false;
+}
+
+// Stills whose bytes are on their way to disk, by folder. They are written
+// outside the folder's turn: a slow disk can hold one for seconds, and the
+// last notes save at Stop must not queue behind it.
+const writing = new Map<string, Set<Promise<unknown>>>();
+
+/** Resolves once every still handed to this folder so far is stored or given up. */
+export const stillsSettled = (dir: string): Promise<void> =>
+  Promise.allSettled([...(writing.get(dir) ?? [])]).then(() => {});
+
+/**
  * Stores one marker's still and returns its file name, or null when it is not
- * a JPEG of a sane size or its marker is not (or no longer) in notes.json.
+ * a whole JPEG of a still's size or its marker is not (or no longer) in
+ * notes.json.
  */
 export function saveStill(
   dir: string,
   markerId: number,
   jpeg: Uint8Array,
 ): Promise<string | null> {
-  return inTurn(dir, async () => {
-    if (jpeg.byteLength < 4 || jpeg.byteLength > MAX_STILL_BYTES) return null;
-    if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8 || jpeg[2] !== 0xff) return null;
+  if (!isStillJpeg(jpeg)) return Promise.resolve(null);
+  const name = stillName(markerId);
+  const file = path.join(dir, name);
+  const listed = async (): Promise<MeetingNotes | null> => {
     const doc = await readNotes(dir);
-    if (!doc.markers.some((m) => m.id === markerId)) return null;
-    const name = stillName(markerId);
-    await writeWhole(path.join(dir, name), jpeg);
-    await save(dir, await withStills(dir, doc));
-    return name;
-  });
+    return doc.markers.some((m) => m.id === markerId) ? doc : null;
+  };
+  const job = (async () => {
+    if (!(await inTurn(dir, listed))) return null;
+    await writeWhole(file, jpeg);
+    return inTurn(dir, async () => {
+      // the marker may have been removed while its still was being written
+      const doc = await listed();
+      if (!doc) {
+        await fsp.rm(file, { force: true });
+        return null;
+      }
+      await save(dir, doc);
+      return name;
+    });
+  })();
+  const mine = writing.get(dir) ?? new Set();
+  writing.set(dir, mine.add(job));
+  const done = (): void => {
+    mine.delete(job);
+    if (!mine.size && writing.get(dir) === mine) writing.delete(dir);
+  };
+  job.then(done, done);
+  return job;
 }

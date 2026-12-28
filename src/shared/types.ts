@@ -199,6 +199,9 @@ export interface Marker {
 export const NOTES_MAX_CHARS = 20_000;
 export const MARKER_NOTE_MAX_CHARS = 300;
 export const MARKERS_MAX = 200;
+/** the widest a marker's still is saved, in pixels: the recorder scales a
+ *  wider screen down to it, and main stores no still wider than it */
+export const STILL_MAX_WIDTH = 1280;
 
 /** What was typed and flagged during a recording: notes.json in its folder. */
 export interface MeetingNotes {

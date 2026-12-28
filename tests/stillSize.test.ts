@@ -2,7 +2,8 @@
 // Intent, from the request for notes and markers while recording: a marker's
 // still is saved as a JPEG at most 1280 pixels wide.
 import assert from "node:assert/strict";
-import { STILL_MAX_WIDTH, stillSize } from "../src/renderer/src/stillSize.ts";
+import { STILL_MAX_WIDTH } from "../src/shared/types.ts";
+import { stillSize } from "../src/renderer/src/stillSize.ts";
 
 assert.equal(STILL_MAX_WIDTH, 1280);
 
