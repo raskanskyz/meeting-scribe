@@ -51,6 +51,8 @@ interface Props {
   notice?: AiNotice;
   /** the last notes save of this recording was not confirmed when it ended */
   notesUnsaved?: boolean;
+  /** that save, or a marker's still, is still on its way into the folder */
+  notesLanding?: boolean;
   /** transcription progress for this recording (owned by App) */
   progress?: TranscribeProgress;
   /** what is known of the running job's optional steps (owned by App) */
@@ -98,6 +100,7 @@ export default function MeetingView({
   job,
   notice,
   notesUnsaved,
+  notesLanding,
   progress,
   run,
   plan,
@@ -122,6 +125,9 @@ export default function MeetingView({
   const [speakers, setSpeakers] = useState<SpeakerInfo[]>([]);
   const [summary, setSummary] = useState<MeetingSummary | null>(null);
   const [notes, setNotes] = useState<MeetingNotes | null>(null);
+  // false while `notes` was read with a save or a still on its way into the
+  // folder: the question hint names what is sent only from a read made after
+  const [notesWhole, setNotesWhole] = useState(false);
   const [still, setStill] = useState<Marker | null>(null);
   const [showTx, setShowTx] = useState(true);
   const [editTitle, setEditTitle] = useState<string | null>(null);
@@ -164,8 +170,21 @@ export default function MeetingView({
   useEffect(() => {
     api.getTranscriptSegments(rec.id).then(setSegs);
     api.getSpeakers(rec.id).then(setSpeakers);
-    api.getNotes(rec.id).then(setNotes);
   }, [rec.id, job, progress?.phase]);
+
+  // the notes are also read again when a save or a still that missed Stop's
+  // wait has landed: no job or transcription step marks that moment
+  useEffect(() => {
+    let live = true;
+    api.getNotes(rec.id).then((read) => {
+      if (!live) return;
+      setNotes(read);
+      setNotesWhole(!notesLanding);
+    });
+    return () => {
+      live = false;
+    };
+  }, [rec.id, job, progress?.phase, notesLanding]);
 
   // The summary is also read again after a tick, which the list beside this
   // page can make too. Only the newest read is shown: two quick ticks start
@@ -760,7 +779,7 @@ export default function MeetingView({
                   : ai === null
                     ? "Checking for the AI tool…"
                     : ai.available
-                      ? `Sends your question and ${askSends(notes)} to your locally installed ${ai.name}, on your own login.`
+                      ? `Sends your question and ${askSends(notesWhole ? notes : null)} to your locally installed ${ai.name}, on your own login.`
                       : `${ai.reason}. Install ${ai.name} and sign in to ask, pick another tool or set the binary path in Settings.`}
               </p>
               {asking && (

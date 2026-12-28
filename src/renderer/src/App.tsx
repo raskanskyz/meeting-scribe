@@ -15,6 +15,7 @@ import {
 } from "../../shared/types";
 import { useRecorder } from "./hooks/useRecorder";
 import { useRecordingNotes } from "./hooks/useRecordingNotes";
+import type { LastSave } from "./lastSave";
 import RecordView from "./views/RecordView";
 import MeetingView from "./views/MeetingView";
 import SettingsSheet, { type SettingsGroup } from "./views/SettingsSheet";
@@ -148,9 +149,10 @@ export default function App() {
     Record<string, AiNotice | undefined>
   >({});
   const activeAi = useRef<Set<string>>(new Set());
-  // recordings whose last notes save had not been confirmed when they ended
-  const [notesUnsaved, setNotesUnsaved] = useState<
-    Record<string, true | undefined>
+  // recordings that ended before their last notes save was confirmed
+  // (`stored` false) or while that save or a still was not done (`landing`)
+  const [notesAtStop, setNotesAtStop] = useState<
+    Record<string, { stored: boolean; landing: boolean } | undefined>
   >({});
 
   // the question asked of each meeting and its answer live here for the same
@@ -485,12 +487,12 @@ export default function App() {
 
   const stopRecording = useCallback(async () => {
     if (recorder.status !== "recording" && recorder.status !== "paused") return;
-    // false from the moment the last save starts, so one that never answers
-    // counts as not stored
-    let notesStored = true;
+    // not stored from the moment the last save starts, so one that never
+    // answers counts as not stored
+    let last: LastSave = { stored: true, late: null };
     const done = await recorder.stop(title, invitees, async () => {
-      notesStored = false;
-      notesStored = await recNotes.flush();
+      last = { stored: false, late: null };
+      last = await recNotes.flush();
     });
     setTitle("");
     setInvitees([]);
@@ -502,8 +504,17 @@ export default function App() {
       return;
     }
     const id = done.saved;
-    // the audio is saved either way; the meeting page says the notes may not be
-    if (!notesStored) setNotesUnsaved((was) => ({ ...was, [id]: true }));
+    // the audio is saved either way; the meeting page says the notes may not
+    // be, and reads them again once what was still on its way has landed
+    const { stored, late } = last;
+    if (!stored || late)
+      setNotesAtStop((was) => ({ ...was, [id]: { stored, landing: !!late } }));
+    void late?.then((storedAfterAll) =>
+      setNotesAtStop((was) => ({
+        ...was,
+        [id]: { stored: stored || storedAfterAll, landing: false },
+      })),
+    );
     // main starts transcribing the moment a recording is saved, but its first
     // progress event waits for the transcriber to launch; without this the
     // page would offer Transcribe for a job that is already running
@@ -965,7 +976,8 @@ export default function App() {
             rec={openRec}
             job={aiJobs[openRec.id]}
             notice={aiNotices[openRec.id]}
-            notesUnsaved={notesUnsaved[openRec.id] === true}
+            notesUnsaved={notesAtStop[openRec.id]?.stored === false}
+            notesLanding={notesAtStop[openRec.id]?.landing === true}
             progress={txProgress[openRec.id]}
             run={txRuns[openRec.id]}
             plan={plan}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { lastSave } from "../lastSave";
+import { lastSave, type LastSave } from "../lastSave";
 import { MARKERS_MAX, type Marker } from "../../../shared/types";
 import type { useRecorder } from "./useRecorder";
 
@@ -129,14 +129,17 @@ export function useRecordingNotes(recorder: ReturnType<typeof useRecorder>) {
 
   /**
    * Stores what is typed and waits, briefly, for stills still being written.
-   * A recording that was never typed in or flagged sends nothing. Resolves
-   * false when the notes and markers were not stored within that wait: the
-   * recording page is leaving, so its own warning would never be seen and the
-   * caller has to say so where the person lands.
+   * A recording that was never typed in or flagged sends nothing. The result
+   * says whether the notes and markers were stored within that wait, and
+   * whether anything was still on its way: the recording page is leaving, so
+   * its own warning would never be seen and the caller has to say so where
+   * the person lands.
    */
   const flush = useCallback(
-    async (): Promise<boolean> =>
-      !touched.current || lastSave(save(), stills.current, FLUSH_MS),
+    async (): Promise<LastSave> =>
+      touched.current
+        ? lastSave(save(), stills.current, FLUSH_MS)
+        : { stored: true, late: null },
     [save],
   );
 
