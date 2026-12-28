@@ -97,9 +97,10 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   from there. The question and its answer are kept in memory only, one per
   meeting, until you quit the app.
 - **Screen context (opt-in, off by default)** - polish and summaries can also
-  use up to 10 screenshots of the screen recording, taken when the picture
-  changed, plus the text read from them on-device with Apple Vision. Turn it on
-  in Settings → Privacy or in the setup wizard. See [Privacy](#privacy).
+  use up to 10 automatic screenshots of the screen recording, taken when the
+  picture changed, plus the text read from them on-device with Apple Vision.
+  Turn it on in Settings → Privacy or in the setup wizard. A marker's still is
+  separate from this setting. See [Privacy](#privacy).
 - **Notes and markers** - while recording, type notes and press _Add marker_
   (⌘M) to flag a moment, with a note of its own. When the screen is being
   recorded, a marker also saves a still of it (JPEG, up to 1280 px wide). The
@@ -188,7 +189,7 @@ npm run package:share  # zip with DMG + INSTALL.txt for sharing with peers (unsi
 `npm test` does not run the tests under `tests/`. Run those separately:
 
 ```bash
-node tests/download.test.ts          # likewise ask.test.ts, days.test.ts, markerPlaces.test.ts, media.test.ts, openActions.test.ts, places.test.ts, screenCapture.test.ts, speakerLabel.test.ts, steps.test.ts, stillSize.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
+node tests/download.test.ts          # likewise ask.test.ts, days.test.ts, lastSave.test.ts, markerPlaces.test.ts, media.test.ts, openActions.test.ts, places.test.ts, screenCapture.test.ts, speakerLabel.test.ts, steps.test.ts, stillSize.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
 uv run --with numpy python tests/test_mic_speakers.py   # likewise test_mlx_vad.py
 uv run tests/test_live_follow.py   # transcribing during the call; decodes a real recording, no model needed
 ```
@@ -238,7 +239,7 @@ Each recording is a folder in the recordings directory (Settings → Storage):
 - **BlackHole missing after install (BlackHole route only)** - the audio system caches devices; `sudo killall coreaudiod` (setup.sh and the in-app installer do this for you).
 - **"CLI not found" for Claude Code or Codex** - Settings → Polish and summaries lists what was found. The app probes PATH, common install dirs and a login shell; after installing, hit _Check again_ (it also re-checks when the window regains focus), or set the binary path by hand.
 - **Installed but polish, a summary or a question fails** - installed does not mean signed in. Use _Test_ in Settings to send a tiny prompt and see the tool's own error, then run `claude` or `codex login` in a terminal. A wrong model name shows up the same way; leave the model empty for Codex to use its default.
-- **Screenshots with Codex** - screen context sends screenshots to Codex as attached images (`codex exec --image`), the same opt-in as for Claude Code.
+- **Screenshots with Codex** - the automatic screenshots of screen context and your marker stills go to Codex as attached images (`codex exec --image`), under the same rules as for Claude Code.
 
 ## Privacy
 
@@ -276,13 +277,17 @@ context are not sent with a question, also when screen context is on. The app ke
 and the answer in memory only; the AI tool may keep its own history of what it
 was sent. In offline mode the field is disabled and nothing is sent.
 
-**Screen context is the exception to "transcript only".** If you enable it, the
-screenshots (JPEG, up to 1280 px wide) and the text recognized in them are sent
-to the AI tool along with the transcript, for meetings that have a `screen.webm`.
-A shared screen can show other people's information (chats, documents, emails),
-and that goes along too. The frames live in a temp folder that is deleted
-afterwards, text recognition runs locally, and no screenshot is sent when the
-feature is off, the meeting has no screen recording, or offline mode is on.
+**Screen context adds automatic screenshots to polish and summaries.** If you
+enable it, up to 10 screenshots taken when the picture changed (JPEG, up to
+1280 px wide) and the text recognized in them are sent to the AI tool along
+with the transcript, for meetings that have a `screen.webm`. A shared screen can
+show other people's information (chats, documents, emails), and that goes along
+too. The frames live in a temp folder that is deleted afterwards, text
+recognition runs locally, and no automatic screenshot is sent when the feature
+is off, the meeting has no screen recording, or offline mode is on. If the AI
+tool fails with the pictures, polish is run again on the transcript alone and a
+summary on the transcript with your notes and markers. The setting does not
+cover the stills you save with _Add marker_: those follow the next paragraph.
 
 **Marker stills are sent with the summary, and with a question you ask about
 the meeting, whether screen context is on or off.** Pressing _Add marker_ while the screen is recorded saves a still in the
@@ -294,7 +299,8 @@ is deleted afterwards. Polish never gets them. Your typed notes and each
 marker's time and note go with the summary as text, and a question gets the
 same notes, markers and stills. In offline mode the stills
 and notes are still saved and nothing is sent. Deleting a meeting, or
-discarding a recording, deletes its stills with it.
+discarding a recording, deletes its stills with it, and deleting a meeting also
+removes the temp copy a summary or a question in progress is using.
 
 **Pairing a phone opens a listener on your Mac.** While at least one phone is
 paired, the app accepts HTTPS requests on port 47913 from your local network. A

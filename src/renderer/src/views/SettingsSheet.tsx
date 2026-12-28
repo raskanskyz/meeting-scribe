@@ -612,16 +612,18 @@ export default function SettingsSheet({
                     label="Screen context"
                   />
                   <span>
-                    Screen context - polish and summaries also see screenshots
+                    Screen context - polish and summaries also see automatic
+                    screenshots
                   </span>
                 </label>
                 <p className="hint">
                   Off by default. For recordings with a screen video, up to 10
-                  screenshots taken when the screen changed, plus the text read
-                  from them on this Mac, are sent to the AI tool together with
-                  the transcript. They can show other people's information.
-                  Unavailable in offline mode; if it fails, polish and
-                  summaries use the transcript alone.
+                  screenshots taken automatically when the screen changed, plus
+                  the text read from them on this Mac, are sent to the AI tool
+                  together with the transcript. They can show other people's
+                  information. Unavailable in offline mode; if it fails, polish
+                  uses the transcript alone and a summary uses the transcript
+                  with your notes and markers.
                 </p>
                 <p className="hint">
                   A still you save with Add marker while recording is
