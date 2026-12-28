@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import jpegJs from "jpeg-js";
 import * as shared from "../shared/types.ts";
 import { modelEngine } from "../shared/types.ts";
 import * as actionItems from "./actionItems.ts";
@@ -497,7 +498,7 @@ function slowStillDisk() {
   };
   return {
     held, holding,
-    notes: loadTs("./notes.ts", { "../shared/types.ts": shared, "node:fs/promises": fsp }),
+    notes: loadTs("./notes.ts", { "../shared/types.ts": shared, "node:fs/promises": fsp, "jpeg-js": jpegJs }),
   };
 }
 

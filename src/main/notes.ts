@@ -1,5 +1,6 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { decode } from "jpeg-js";
 import {
   MARKER_NOTE_MAX_CHARS,
   MARKERS_MAX,
@@ -139,43 +140,32 @@ export function writeNotes(dir: string, raw: unknown): Promise<MeetingNotes> {
   });
 }
 
+// A still is at most STILL_MAX_WIDTH wide; its height follows the screen. Four
+// times that width is taller than any display turned on its side, and keeps
+// the decoder's work on a file that claims a huge picture small.
+const STILL_MAX_PIXELS = STILL_MAX_WIDTH * STILL_MAX_WIDTH * 4;
+
 /**
- * Whether these bytes are one whole JPEG no wider than a still is captured:
- * the header segments are walked to the frame size and the picture must run
- * to its end mark, so a cut-off or oversized file is never stored as a still.
- * Nothing is decoded; the walk reads a few bytes of each header segment.
+ * Whether these bytes decode as one whole JPEG no wider than a still is
+ * captured. The picture is decoded, not only its header read: a file cut off
+ * or damaged inside its picture data can carry a sound header and end mark,
+ * and the decoders that show pictures draw such a file without complaint.
+ * This one stops at the first fault. A full still takes about 20 ms.
  */
 export function isStillJpeg(jpeg: Uint8Array): boolean {
-  const n = jpeg.byteLength;
-  if (n < 4 || n > MAX_STILL_BYTES) return false;
-  if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8) return false;
-  if (jpeg[n - 2] !== 0xff || jpeg[n - 1] !== 0xd9) return false;
-  let framed = false;
-  for (let at = 2; at + 4 <= n; ) {
-    if (jpeg[at] !== 0xff) return false;
-    const kind = jpeg[at + 1];
-    // FF may be repeated as padding before a segment's kind
-    if (kind === 0xff) {
-      at += 1;
-      continue;
-    }
-    // kinds that carry no length never come before the picture's data
-    if (kind <= 0x01 || (kind >= 0xd0 && kind <= 0xd9)) return false;
-    const size = (jpeg[at + 2] << 8) | jpeg[at + 3];
-    if (size < 2 || at + 2 + size > n) return false;
-    // the picture's data starts here; a frame size must have come first
-    if (kind === 0xda) return framed;
-    // C0-CF are frame headers, but for C4, C8 and CC, which are tables
-    if (kind >= 0xc0 && kind <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(kind)) {
-      if (size < 8) return false;
-      const height = (jpeg[at + 5] << 8) | jpeg[at + 6];
-      const width = (jpeg[at + 7] << 8) | jpeg[at + 8];
-      if (height < 1 || width < 1 || width > STILL_MAX_WIDTH) return false;
-      framed = true;
-    }
-    at += 2 + size;
+  if (jpeg.byteLength > MAX_STILL_BYTES) return false;
+  try {
+    const { width } = decode(jpeg, {
+      useTArray: true,
+      formatAsRGBA: false,
+      tolerantDecoding: false,
+      maxResolutionInMP: STILL_MAX_PIXELS / 1_000_000,
+      maxMemoryUsageInMB: 128,
+    });
+    return width <= STILL_MAX_WIDTH;
+  } catch {
+    return false;
   }
-  return false;
 }
 
 // Stills whose bytes are on their way to disk, by folder. They are written

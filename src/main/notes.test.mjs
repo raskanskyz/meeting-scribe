@@ -82,6 +82,20 @@ test("a still as wide as the limit is stored; a wider one and a cut-off one are 
   assert.deepEqual(fs.readdirSync(dir).sort(), ["marker-01.jpg", "notes.json"]);
 });
 
+// Intent, from the review of the same request: a still is stored only when it
+// is a whole picture. A file can keep a sound header and its end mark and
+// still have lost part of the picture between them.
+test("a still whose picture data is damaged is not stored, though its header and end mark are whole", async () => {
+  const dir = folder();
+  await writeNotes(dir, { markers: [{ id: 1, t: 65, note: "" }] });
+  // the 1280-wide still with bytes 1500 to 2499 gone, as a transfer that lost
+  // a piece leaves it: its picture data starts at byte 765 of its 3404, so the
+  // header before it and the end mark after it are untouched
+  const damaged = Buffer.concat([FULL_WIDTH.subarray(0, 1500), FULL_WIDTH.subarray(2500)]);
+  assert.equal(await saveStill(dir, 1, damaged), null);
+  assert.deepEqual(fs.readdirSync(dir), ["notes.json"]);
+});
+
 test("a marker removed while its still is being stored leaves no still behind", async () => {
   const dir = folder();
   await writeNotes(dir, { markers: [{ id: 1, t: 65, note: "Pricing slide" }] });
