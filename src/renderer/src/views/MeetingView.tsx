@@ -71,6 +71,7 @@ interface Props {
   /** the question last asked of this meeting (owned by App, like `job`) */
   ask?: AskState;
   onAsk: (question: string) => void;
+  onCancelAsk: () => void;
   onGenerate: () => void;
   onLint: () => void;
   onRename: (title: string) => void;
@@ -112,6 +113,7 @@ export default function MeetingView({
   offline,
   ask,
   onAsk,
+  onCancelAsk,
   onGenerate,
   onLint,
   onRename,
@@ -764,7 +766,7 @@ export default function MeetingView({
             </section>
           )}
 
-          {(hasText || history.length > 0 || historyError) && (
+          {(hasText || history.length > 0 || historyError || asking || !!ask?.error || !!answered) && (
             <section className="ask" aria-labelledby="ask-h">
               <h2 className="ask-h" id="ask-h">
                 Ask about this meeting
@@ -793,11 +795,12 @@ export default function MeetingView({
                   <Sparkles size={12} aria-hidden="true" />
                   Ask
                 </button>
+                {asking && <button type="button" onClick={onCancelAsk}>Cancel</button>}
               </form>
               <p className="hint" id="ask-note">
                 {offline
                   ? "Offline mode is on, so nothing is sent to an AI tool. Turn Offline off, below the meeting list, to ask."
-                  : !hasText ? "The conversation continues after this recording is transcribed."
+                  : !hasText ? "New questions are available after this recording is transcribed."
                   : ai === null
                     ? "Checking for the AI tool…"
                     : ai.available
@@ -805,10 +808,6 @@ export default function MeetingView({
                       : `${ai.reason}. Install ${ai.name} and sign in to ask, pick another tool or set the binary path in Settings.`}
               </p>
               {historyError && <div className="warn-banner">The saved conversation could not be read.</div>}
-              {answered && !asking && <AskAnswer question={ask.question} answer={answered} onCite={hasText ? openCite : undefined} citeLabel={citeLabel} />}
-              {history.filter((turn, i) => !(answered && i === history.length - 1 && turn.question === ask?.question && JSON.stringify(turn.answer) === JSON.stringify(answered))).slice().reverse().map((turn, index) => (
-                <AskAnswer key={index} question={turn.question} answer={turn.answer} onCite={hasText ? openCite : undefined} citeLabel={citeLabel} />
-              ))}
               {asking && (
                 <div className="ask-a">
                   <p className="hint">
@@ -822,6 +821,10 @@ export default function MeetingView({
               {ask?.error && !asking && (
                 <div className="warn-banner">{ask.error}</div>
               )}
+              {answered && !asking && <AskAnswer question={ask.question} answer={answered} onCite={hasText ? openCite : undefined} citeLabel={citeLabel} />}
+              {history.filter((turn, i) => !(answered && i === history.length - 1 && turn.question === ask?.question && JSON.stringify(turn.answer) === JSON.stringify(answered))).slice().reverse().map((turn, index) => (
+                <AskAnswer key={index} question={turn.question} answer={turn.answer} onCite={hasText ? openCite : undefined} citeLabel={citeLabel} />
+              ))}
             </section>
           )}
 

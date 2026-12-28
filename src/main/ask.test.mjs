@@ -337,7 +337,7 @@ test("an in-call answer warns when a marker still is unavailable", async () => {
   const res = await answerQuestion("What failed at the marker?", online(t, {
     meeting: async () => ({ ...MEETING, notes: NOTES, images: null }),
   }));
-  assert.match(res.answer.warning, /stills were not sent/);
+  assert.equal(res.answer.warning, 'This answer does not use the marker stills.');
   assert.equal(t.calls.length, 1);
 });
 
@@ -348,7 +348,7 @@ test("a failed in-call still request warns when retried without its picture", as
   const res = await answerQuestion("What is shown at the marker?", online(t, {
     meeting: async () => meeting,
   }));
-  assert.match(res.answer.warning, /stills were not sent/);
+  assert.equal(res.answer.warning, 'This answer does not use the marker stills.');
   assert.equal(t.calls.length, 2);
   assert.equal(copy.removed, 1);
 });

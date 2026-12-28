@@ -1579,7 +1579,7 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle(
     "ask:question",
-    async (_e, id: string, question: string, recording?: { title: string; elapsed: number }): Promise<AskResult> => {
+    async (_e, id: string, question: string, recording?: { title: string; elapsed: number; notesIncomplete?: boolean }): Promise<AskResult> => {
       if (typeof id !== "string") return { error: "Recording not found." };
       if (questions.has(id)) return { error: "A question is already running." };
       const controller = new AbortController();
@@ -1618,6 +1618,9 @@ export function registerIpc(win: BrowserWindow): void {
           },
         });
         if (controller.signal.aborted) return { error: stoppedQuestions.has(id) ? "The recording stopped before the question could be answered." : "Question cancelled." };
+        if (result.answer && recording?.notesIncomplete) {
+          result.answer.warning = [result.answer.warning, "Newer notes or marker stills may not be included because their save could not be confirmed."].filter(Boolean).join(" ");
+        }
         if (result.answer && own) {
           try {
             if (historyUnavailable) throw new Error("Conversation is unreadable");

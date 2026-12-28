@@ -16,7 +16,7 @@ The screenshots below use made-up demo data.
 
 ![Asking about a meeting: the question under the summary, and an answer whose links name the speaker and time of each transcript line it cites](docs/screenshots/ask.png)
 
-![Recording: the timer with the microphone, call audio and screen tracks, and below them the notes field and two markers with stills of the recorded screen](docs/screenshots/record.png)
+![Recording: the timer with microphone, call audio and screen tracks, notes, two markers with stills, and an answered question](docs/screenshots/record.png)
 
 ![Settings: the Recording group of the grouped settings](docs/screenshots/settings.png)
 
@@ -95,10 +95,10 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   notes, markers and up to 10 marker stills. The in-call transcript labels the
   two tracks Mic and Call audio; it can miss the most recent recorder chunk.
   The conversation is saved with the recording and continues on its meeting
-  page after Stop, where cited times link to the final transcript. Cancel ends
-  a running question. Offline mode blocks questions and cancels one in progress.
-  If a marker still cannot be used, Ask retries without stills and says they
-  were omitted. In-call questions require a downloaded MLX model and live
+  page after Stop. Any transcribed meeting can also be queried from its own
+  page, where a cited line plays from that moment. Cancel ends a running question.
+  Offline mode blocks questions and cancels one in progress. If a marker still
+  cannot be used, Ask retries without stills and says the answer does not use them. In-call questions require a downloaded MLX model and live
   transcription to be enabled before recording starts.
 - **Screen context (opt-in, off by default)** - polish and summaries can also
   use up to 10 automatic screenshots of the screen recording, taken when the

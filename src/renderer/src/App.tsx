@@ -351,11 +351,7 @@ export default function App() {
     if (recording) {
       const saved = await recNotes.flush().catch(() => null);
       if (askGeneration.current[id] !== generation) return;
-      if (!saved || !saved.stored || saved.late.length) {
-        res = { error: 'Notes or marker stills are still being saved. Try again when they are saved.' };
-      } else {
-        res = await api.askMeeting(id, question, recording).catch((e) => ({ error: String(e) }));
-      }
+      res = await api.askMeeting(id, question, { ...recording, notesIncomplete: !saved || !saved.stored || saved.late.length > 0 }).catch((e) => ({ error: String(e) }));
     } else {
       res = await api.askMeeting(id, question).catch((e) => ({ error: String(e) }));
     }
@@ -1015,6 +1011,7 @@ export default function App() {
             offline={settings.offlineMode}
             ask={asks[openRec.id]}
             onAsk={(question) => askMeeting(openRec.id, question)}
+            onCancelAsk={() => cancelAsk(openRec.id)}
             onGenerate={() => runAiJob(openRec.id, "summary")}
             onLint={() => runAiJob(openRec.id, "lint")}
             onRename={(next) => rename(openRec.id, next)}

@@ -223,7 +223,7 @@ const api = {
   ): Promise<MeetingSummary | null> =>
     ipcRenderer.invoke("summary:actionDone", id, index, text, done),
   /** one question about one meeting, answered from its transcript, notes and markers */
-  askMeeting: (id: string, question: string, recording?: { title: string; elapsed: number }): Promise<AskResult> =>
+  askMeeting: (id: string, question: string, recording?: { title: string; elapsed: number; notesIncomplete?: boolean }): Promise<AskResult> =>
     ipcRenderer.invoke("ask:question", id, question, recording),
   askHistory: (id: string): Promise<AskTurn[]> => ipcRenderer.invoke("ask:history", id),
   liveAskStatus: (id: string): Promise<string | null> => ipcRenderer.invoke("ask:liveStatus", id),

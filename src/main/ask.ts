@@ -229,7 +229,7 @@ export async function answerQuestion(question: unknown, from: AskSources): Promi
         if (from.signal?.aborted) return { error: 'Question cancelled.' }
       }
       const answer = await askMeeting(llm, meeting, asked.question, { text: context.text }, from.signal)
-      if (omittedStills) answer.warning = 'Marker stills were not sent with this answer.'
+      if (omittedStills) answer.warning = 'This answer does not use the marker stills.'
       return { answer }
     } finally {
       await meeting.release?.().catch(() => {})

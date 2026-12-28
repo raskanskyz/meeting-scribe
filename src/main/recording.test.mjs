@@ -971,3 +971,16 @@ test('Stop explains a question that had not yet obtained its snapshot', async (t
   assert.match((await pending).error, /recording stopped/i);
   assert.equal(tool.starts.length, 0);
 });
+
+test('a question with unconfirmed notes returns and saves its context warning', async (t) => {
+  // The review requires questions to continue when notes or stills are late or failed.
+  const { reference } = JSON.parse(fs.readFileSync(new URL('./share/fixtures/ami/ES2004b.json', import.meta.url)));
+  const tool = aiTool(() => 'The second meeting starts [L0].');
+  const app = recordingApp(t, MLX, online, { ai: tool, snapshot: reference.slice(7, 9) });
+  const { id } = await app.invoke('rec:begin');
+  const result = await app.invoke('ask:question', id, 'What meeting is this?', { title: 'Remote control design', elapsed: 80, notesIncomplete: true });
+  assert.ok(result.answer);
+  assert.match(result.answer.warning, /notes or marker stills may not be included/i);
+  const [turn] = await app.invoke('ask:history', id);
+  assert.equal(turn.answer.warning, result.answer.warning);
+});
