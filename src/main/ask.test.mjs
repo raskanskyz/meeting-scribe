@@ -261,6 +261,23 @@ test("a question carries the meeting's notes and markers, and each still with th
   assert.equal(copy.removed, 1);
 });
 
+// Intent, from the review of the same request: a line number in an answer is a
+// link to what was said, so a statement that rests only on a note, a marker or
+// a still is not to carry one.
+test("with notes and markers, the tool is told to cite lines only for what the transcript supports", async () => {
+  const citing = (prompt) => prompt.split("\n").filter((l) => l.startsWith("- After each statement"));
+  const t = tool("The signing step failed twice last night [L2].");
+  const { meeting } = marked();
+  await answerQuestion("What failed where I marked the signing step?", online(t, { meeting: async () => meeting }));
+  assert.deepEqual(citing(t.calls[0].prompt), [
+    "- After each statement the transcript supports, put the number of the transcript line that supports it in square brackets, like [L12], or [L12, L15] for more than one. Cite only lines that appear below, at most three for one statement. A statement that rests only on a note, a marker or a still takes no line number: never put one after it.",
+  ]);
+  // a meeting without notes or markers: every statement comes from the transcript
+  assert.deepEqual(citing(buildAskPrompt(MEETING, "When do we ship?").prompt), [
+    "- After each statement, put the number of the transcript line that supports it in square brackets, like [L12], or [L12, L15] for more than one. Cite only lines that appear below, at most three for one statement.",
+  ]);
+});
+
 test("a tool that fails with the stills is asked once more in words only", async () => {
   const t = tool((opts) => (opts.images ? new Error("Could not process image") : "It failed twice last night [L2]."));
   const { copy, meeting } = marked();

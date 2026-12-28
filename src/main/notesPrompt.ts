@@ -1,12 +1,10 @@
+import { NOTES_MAX_CHARS } from "../shared/types.ts";
 import type { MeetingNotes } from "../shared/types";
 import { renderScreenContext, tidy, type ScreenFrame } from "./screenPrompt.ts";
 import { fmtTs } from "./transcript.ts";
 
 /** how many pictures one summary call may carry, marker stills included */
 export const SUMMARY_IMAGES = 10;
-
-// notes are guidance, not the meeting: keep them a small part of the prompt
-const MAX_NOTES_PROMPT_CHARS = 8_000;
 
 /** a marker's still, copied to where the AI tool may read it, with what OCR read */
 export interface MarkerStill extends ScreenFrame {
@@ -59,7 +57,8 @@ export interface ContextUse {
 
 /** Prompt section carrying what the person recording typed during the meeting. */
 export function renderNotes(notes: string, use: string): string {
-  const text = notes.trim().slice(0, MAX_NOTES_PROMPT_CHARS);
+  // every note the recording page accepts and the folder keeps is passed on
+  const text = notes.trim().slice(0, NOTES_MAX_CHARS);
   if (!text) return "";
   return `
 Notes: the person who recorded this meeting typed the notes below while it ran. ${use} They are not part of what was said - never attribute a note to a participant, and do not report something as discussed or decided on the strength of a note alone.

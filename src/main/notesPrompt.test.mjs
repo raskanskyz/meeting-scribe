@@ -6,6 +6,7 @@
 // mode nothing is sent.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { NOTES_MAX_CHARS } from "../shared/types.ts";
 import {
   SUMMARY_IMAGES,
   meetingContext,
@@ -92,6 +93,16 @@ test("without pictures, the notes and each marker's time and note still reach th
   assert.match(text, /Marker 1 - at \[00:01:05\] - note: Pricing slide\n/);
   assert.match(text, /Marker 2 - at \[00:03:07\] - note: Omar's objection\n/);
   assert.doesNotMatch(text, /image file/);
+});
+
+test("notes as long as a recording may hold reach the summary whole", () => {
+  // agenda lines as someone types them, up to the most the recording page takes
+  const line = "- Pricing: Omar wants the pilot tier kept at 49 per seat.\n";
+  const last = "Last: confirm the renewal date with Omar.";
+  const notes =
+    line.repeat(Math.floor((NOTES_MAX_CHARS - last.length) / line.length)) + last;
+  const { text } = meetingContext({ notes, markers: [] }, null, USE);
+  assert.ok(text.includes(`\n<<<\n${notes}\n>>>`));
 });
 
 test("a marker beyond the ten attached stills keeps its time and note in the prompt", () => {
