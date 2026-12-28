@@ -16,7 +16,7 @@ The screenshots below use made-up demo data.
 
 ![Asking about a meeting: the question under the summary, and an answer whose links name the speaker and time of each transcript line it cites](docs/screenshots/ask.png)
 
-![Recording: the timer with the microphone, call audio and screen tracks](docs/screenshots/record.png)
+![Recording: the timer with the microphone, call audio and screen tracks, and below them the notes field and two markers with stills of the recorded screen](docs/screenshots/record.png)
 
 ![Settings: the Recording group of the grouped settings](docs/screenshots/settings.png)
 
