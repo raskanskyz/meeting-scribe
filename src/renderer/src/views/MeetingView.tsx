@@ -51,8 +51,9 @@ interface Props {
   notice?: AiNotice;
   /** the last notes save of this recording was not confirmed when it ended */
   notesUnsaved?: boolean;
-  /** that save, or a marker's still, is still on its way into the folder */
-  notesLanding?: boolean;
+  /** how many of that save and the markers' stills are still on their way
+   *  into the folder */
+  notesLanding?: number;
   /** transcription progress for this recording (owned by App) */
   progress?: TranscribeProgress;
   /** what is known of the running job's optional steps (owned by App) */
@@ -172,8 +173,8 @@ export default function MeetingView({
     api.getSpeakers(rec.id).then(setSpeakers);
   }, [rec.id, job, progress?.phase]);
 
-  // the notes are also read again when a save or a still that missed Stop's
-  // wait has landed: no job or transcription step marks that moment
+  // the notes are also read again each time a save or a still that missed
+  // Stop's wait has landed: no job or transcription step marks that moment
   useEffect(() => {
     let live = true;
     api.getNotes(rec.id).then((read) => {

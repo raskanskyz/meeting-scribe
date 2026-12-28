@@ -131,7 +131,7 @@ export function useRecordingNotes(recorder: ReturnType<typeof useRecorder>) {
    * Stores what is typed and waits, briefly, for stills still being written.
    * A recording that was never typed in or flagged sends nothing. The result
    * says whether the notes and markers were stored within that wait, and
-   * whether anything was still on its way: the recording page is leaving, so
+   * what was still on its way: the recording page is leaving, so
    * its own warning would never be seen and the caller has to say so where
    * the person lands.
    */
@@ -139,7 +139,7 @@ export function useRecordingNotes(recorder: ReturnType<typeof useRecorder>) {
     async (): Promise<LastSave> =>
       touched.current
         ? lastSave(save(), stills.current, FLUSH_MS)
-        : { stored: true, late: null },
+        : { stored: true, late: [] },
     [save],
   );
 

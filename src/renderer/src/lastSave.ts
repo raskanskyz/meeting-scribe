@@ -2,11 +2,12 @@ export interface LastSave {
   /** the notes were stored within the wait */
   stored: boolean;
   /**
-   * Set when the save or a still was not done when the wait ended. It
-   * resolves once all of them have ended, with whether the notes were stored
-   * after all: what the meeting's page shows is behind until then.
+   * One per write, the save or a still, that was not done when the wait
+   * ended. Each resolves when its own write has ended, with whether the notes
+   * are stored by then: what the meeting's page shows is behind until the last
+   * one, and one stuck write must not keep the others from being shown.
    */
-  late: Promise<boolean> | null;
+  late: Promise<boolean>[];
 }
 
 /**
@@ -26,14 +27,25 @@ export async function lastSave(
     },
     () => {},
   );
-  const all = Promise.allSettled([saving, ...stills]);
+  const writes = [saving, ...stills].map((write) => {
+    const state = { done: false, ended: write.then(() => {}, () => {}) };
+    void state.ended.then(() => {
+      state.done = true;
+    });
+    return state;
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const inTime = await Promise.race([
-    all.then(() => true),
-    new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(false), ms);
+  await Promise.race([
+    Promise.all(writes.map((write) => write.ended)),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
     }),
   ]);
   clearTimeout(timer);
-  return { stored, late: inTime ? null : all.then(() => stored) };
+  return {
+    stored,
+    late: writes
+      .filter((write) => !write.done)
+      .map((write) => write.ended.then(() => stored)),
+  };
 }

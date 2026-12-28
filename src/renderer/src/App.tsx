@@ -150,9 +150,10 @@ export default function App() {
   >({});
   const activeAi = useRef<Set<string>>(new Set());
   // recordings that ended before their last notes save was confirmed
-  // (`stored` false) or while that save or a still was not done (`landing`)
+  // (`stored` false) or while that save or stills were not done (`landing`,
+  // how many of them are still on their way)
   const [notesAtStop, setNotesAtStop] = useState<
-    Record<string, { stored: boolean; landing: boolean } | undefined>
+    Record<string, { stored: boolean; landing: number } | undefined>
   >({});
 
   // the question asked of each meeting and its answer live here for the same
@@ -489,9 +490,9 @@ export default function App() {
     if (recorder.status !== "recording" && recorder.status !== "paused") return;
     // not stored from the moment the last save starts, so one that never
     // answers counts as not stored
-    let last: LastSave = { stored: true, late: null };
+    let last: LastSave = { stored: true, late: [] };
     const done = await recorder.stop(title, invitees, async () => {
-      last = { stored: false, late: null };
+      last = { stored: false, late: [] };
       last = await recNotes.flush();
     });
     setTitle("");
@@ -505,16 +506,24 @@ export default function App() {
     }
     const id = done.saved;
     // the audio is saved either way; the meeting page says the notes may not
-    // be, and reads them again once what was still on its way has landed
+    // be, and reads them again each time something still on its way has landed
     const { stored, late } = last;
-    if (!stored || late)
-      setNotesAtStop((was) => ({ ...was, [id]: { stored, landing: !!late } }));
-    void late?.then((storedAfterAll) =>
+    if (!stored || late.length)
       setNotesAtStop((was) => ({
         ...was,
-        [id]: { stored: stored || storedAfterAll, landing: false },
-      })),
-    );
+        [id]: { stored, landing: late.length },
+      }));
+    for (const write of late)
+      void write.then((storedNow) =>
+        setNotesAtStop((was) => {
+          const at = was[id];
+          if (!at) return was;
+          return {
+            ...was,
+            [id]: { stored: at.stored || storedNow, landing: at.landing - 1 },
+          };
+        }),
+      );
     // main starts transcribing the moment a recording is saved, but its first
     // progress event waits for the transcriber to launch; without this the
     // page would offer Transcribe for a job that is already running
@@ -977,7 +986,7 @@ export default function App() {
             job={aiJobs[openRec.id]}
             notice={aiNotices[openRec.id]}
             notesUnsaved={notesAtStop[openRec.id]?.stored === false}
-            notesLanding={notesAtStop[openRec.id]?.landing === true}
+            notesLanding={notesAtStop[openRec.id]?.landing ?? 0}
             progress={txProgress[openRec.id]}
             run={txRuns[openRec.id]}
             plan={plan}
