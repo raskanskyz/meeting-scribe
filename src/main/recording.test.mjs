@@ -139,8 +139,9 @@ function recordingApp(t, model, settings = {}) {
   };
 }
 
-// Intent: the change that removed live transcription - nothing is transcribed
-// while recording, and Stop starts one batch job over the finished files.
+// Intent: where the call is not transcribed as it is recorded (these run in
+// Offline mode), nothing is transcribed while recording, and Stop starts one
+// batch job over the finished files.
 for (const model of [
   "ivrit-ai/whisper-large-v3-turbo-ct2",
   "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx",
@@ -220,8 +221,8 @@ test("capture status follows recording begin and abort", async (t) => {
   assert.deepEqual(app.captureStates, [true, false]);
 });
 
-// Intent: the change that removed live transcription - meetings recorded
-// before it, with its settings and preview files, still open.
+// Intent: meetings recorded under the app's earlier live preview, with that
+// preview's settings field and files, still open.
 test("old settings fields and live preview files do not prevent loading recordings", async (t) => {
   const app = recordingApp(t, "ivrit-ai/whisper-large-v3-turbo-ct2");
   assert.equal((await app.invoke("settings:get")).recordingsDir, app.recordingsDir);
