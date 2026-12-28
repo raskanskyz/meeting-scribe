@@ -744,8 +744,8 @@ export default function MeetingView({
               {!generating && !!summary?.stillsMissed && markers.length > 0 && (
                 <p className="hint" role="status">
                   {summary.stillsMissed === 1
-                    ? "This summary was made before 1 marker's still had finished saving, so it does not use that still. Regenerate the summary to include it once the still shows beside its marker."
-                    : `This summary was made before the stills of ${summary.stillsMissed} markers had finished saving, so it does not use those stills. Regenerate the summary to include them once they show beside their markers.`}
+                    ? "This summary was made before 1 marker's still had finished saving, so it does not use that still. A summary uses only a meeting's first 10 marker stills. If this still is one of them, regenerate the summary once it shows beside its marker to include it."
+                    : `This summary was made before the stills of ${summary.stillsMissed} markers had finished saving, so it does not use those stills. A summary uses only a meeting's first 10 marker stills. To include the ones that are among them, regenerate the summary once they show beside their markers.`}
                 </p>
               )}
             </section>

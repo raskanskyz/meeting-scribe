@@ -109,8 +109,8 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   guidance and every marker with its time, note and still, and so does a
   question you ask about the meeting. A summary waits up to five seconds for
   a still that is still being saved; when one misses it, the meeting page says
-  so under the summary, and _Regenerate summary_ includes it once it is saved.
-  See [Privacy](#privacy).
+  so under the summary, and _Regenerate summary_ includes it once it is saved,
+  if it is among the meeting's first 10 marker stills. See [Privacy](#privacy).
 - **Calendar aware** - a Swift EventKit sidecar lists upcoming meetings above
   the meeting list, each with a Record button that starts a recording with the
   title and invitees filled in and a Prepare link that fills them in without
