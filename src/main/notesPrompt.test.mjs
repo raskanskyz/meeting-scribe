@@ -27,7 +27,12 @@ const STILL = {
   text: "Pricing\nPro tier 49 per seat",
 };
 const FRAME = { t: 120, file: "/ctx/frame-02.jpg", text: "Roadmap Q3" };
-const PURPOSE = "Use it as supporting context.";
+// what one kind of call is told to do with each part of the context
+const USE = {
+  notes: "Treat them as guidance on what matters to them.",
+  markers: "Cover what was being said around each.",
+  screen: "Use it as supporting context.",
+};
 
 test("marker stills go with a summary whatever Screen context says, and Offline mode sends nothing", () => {
   assert.deepEqual(screenSharing({ offlineMode: false, screenContext: false }), {
@@ -63,7 +68,7 @@ test("with pictures, each marker is labelled with its time, note, still and the 
   const { withImages } = meetingContext(
     NOTES,
     { dir: "/ctx", markerStills: [STILL], frames: [FRAME] },
-    PURPOSE,
+    USE,
   );
   assert.ok(withImages);
   assert.match(withImages.text, /Ask Omar which tier the pilot customers are on\./);
@@ -79,9 +84,11 @@ test("with pictures, each marker is labelled with its time, note, still and the 
 });
 
 test("without pictures, the notes and each marker's time and note still reach the summary", () => {
-  const { text, withImages } = meetingContext(NOTES, null, PURPOSE);
+  const { text, withImages } = meetingContext(NOTES, null, USE);
   assert.equal(withImages, null);
   assert.match(text, /Ask Omar which tier the pilot customers are on\./);
+  assert.match(text, /typed the notes below while it ran\. Treat them as guidance on what matters to them\. /);
+  assert.match(text, /the note they typed for each\. Cover what was being said around each\.\n/);
   assert.match(text, /Marker 1 - at \[00:01:05\] - note: Pricing slide\n/);
   assert.match(text, /Marker 2 - at \[00:03:07\] - note: Omar's objection\n/);
   assert.doesNotMatch(text, /image file/);
@@ -102,7 +109,7 @@ test("a marker beyond the ten attached stills keeps its time and note in the pro
   const { withImages } = meetingContext(
     { notes: "", markers },
     { dir: "/ctx", markerStills, frames: [] },
-    PURPOSE,
+    USE,
   );
   assert.ok(withImages);
   assert.equal(withImages.files.length, 10);

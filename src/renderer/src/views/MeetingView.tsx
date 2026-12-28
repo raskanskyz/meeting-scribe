@@ -8,7 +8,7 @@ import {
 } from "react";
 import { Check, Pencil, Sparkles } from "lucide-react";
 import { api } from "../api";
-import { citedRow, type AskState } from "../ask";
+import { askSends, citedRow, type AskState } from "../ask";
 import { fmtTs } from "../fmt";
 import { summaryClipboardSections } from "../summaryClipboard";
 import { SPEAKER_COLORS } from "../speakerColors";
@@ -750,7 +750,7 @@ export default function MeetingView({
                   : ai === null
                     ? "Checking for the AI tool…"
                     : ai.available
-                      ? `Sends your question and this meeting's transcript to your locally installed ${ai.name}, on your own login.`
+                      ? `Sends your question and ${askSends(notes)} to your locally installed ${ai.name}, on your own login.`
                       : `${ai.reason}. Install ${ai.name} and sign in to ask, pick another tool or set the binary path in Settings.`}
               </p>
               {asking && (

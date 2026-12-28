@@ -91,7 +91,8 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   each with a link to its meeting. Regenerating a summary keeps the ticks of
   items whose words did not change.
 - **Ask about a meeting** - a question field on the meeting page sends your
-  question and that one meeting's transcript to the same AI tool. The answer
+  question and that one meeting's transcript to the same AI tool, with the
+  notes, markers and marker stills you made while recording it. The answer
   links to the transcript lines it cites: press a link to see the line and play
   from there. The question and its answer are kept in memory only, one per
   meeting, until you quit the app.
@@ -104,8 +105,8 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   recorded, a marker also saves a still of it (JPEG, up to 1280 px wide). The
   meeting page shows your notes, each marker beside the transcript at its time
   with its still, and a mark on the player. The summary gets the notes as
-  guidance and every marker with its time, note and still. See
-  [Privacy](#privacy).
+  guidance and every marker with its time, note and still, and so does a
+  question you ask about the meeting. See [Privacy](#privacy).
 - **Calendar aware** - a Swift EventKit sidecar lists upcoming meetings above
   the meeting list, each with a Record button that starts a recording with the
   title and invitees filled in and a Prepare link that fills them in without
@@ -202,7 +203,7 @@ getUserMedia screen (desktop) ──►   rec:append ──► screen.webm
 notes, markers, marker stills ──►   rec:notes / rec:still ──► notes.json, marker-NN.jpg
                                     rec:finish  ─────────────►   python/transcribe.py (whisper + swift/diarize-sidecar)
                                                 └────────────►   claude / codex exec … (polish + summary)
-a question on a meeting page ───►   ask:question ────────────►   claude / codex exec … (that meeting's transcript + the question)
+a question on a meeting page ───►   ask:question ────────────►   claude / codex exec … (that meeting's transcript, notes, markers and marker stills + the question)
                                     calendar:upcoming ────────►  swift/calendar-sidecar  (EventKit)
                                     (BlackHole route only)
                                     multi-out + output switch ►  swift/audio-sidecar     (CoreAudio)
@@ -254,7 +255,10 @@ publish is confirmed); you choose per meeting on its page, and Offline-mode
 recordings stay Local until you change them by hand. Publishing sends the
 meeting's title, date, people, transcript, speaker names and summary, and the
 audio only if Settings → Shared library → *Also share audio* is on. Screen
-video and voiceprints never leave your Mac. Everyone connected to the same
+video, voiceprints and the notes, markers and marker stills you made while
+recording never leave your Mac this way: they stay in the meeting's local
+folder, so a **Shared** meeting no longer shows them once that folder is in
+the Trash. Everyone connected to the same
 store can read what you share, and **Unshare** removes it but cannot recall
 text already read. With no store connected, or for Local meetings, nothing is
 sent there, and offline mode stops every store call too. The store's access keys are kept in a separate file that is encrypted with
@@ -263,8 +267,12 @@ kept in a file only your macOS user can read.
 
 **Asking about a meeting** sends your question and that one meeting's transcript
 (speaker names, times and text, plus its title and date) to the CLI you picked -
-when you send the question, never before, and never another meeting. Screenshots are not
-sent with a question, also when screen context is on. The app keeps the question
+when you send the question, never before, and never another meeting. The notes
+you typed while recording that meeting, its markers and its marker stills (the
+first 10, with the text recognized in them) go with the question, as they do
+with its summary, whether screen context is on or off; the stills are copied to
+a temp folder that is deleted afterwards. The automatic screenshots of screen
+context are not sent with a question, also when screen context is on. The app keeps the question
 and the answer in memory only; the AI tool may keep its own history of what it
 was sent. In offline mode the field is disabled and nothing is sent.
 
@@ -276,14 +284,15 @@ and that goes along too. The frames live in a temp folder that is deleted
 afterwards, text recognition runs locally, and no screenshot is sent when the
 feature is off, the meeting has no screen recording, or offline mode is on.
 
-**Marker stills are sent with the summary whether screen context is on or
-off.** Pressing _Add marker_ while the screen is recorded saves a still in the
+**Marker stills are sent with the summary, and with a question you ask about
+the meeting, whether screen context is on or off.** Pressing _Add marker_ while the screen is recorded saves a still in the
 meeting's folder, and the recording page says so beside the button. When that
 meeting is summarized, its stills (the first 10) and the text recognized in
 them go to the AI tool with the transcript, ahead of any automatic screenshots
 and within the same limit of 10 pictures; they are copied to a temp folder that
 is deleted afterwards. Polish never gets them. Your typed notes and each
-marker's time and note go with the summary as text. In offline mode the stills
+marker's time and note go with the summary as text, and a question gets the
+same notes, markers and stills. In offline mode the stills
 and notes are still saved and nothing is sent. Deleting a meeting, or
 discarding a recording, deletes its stills with it.
 

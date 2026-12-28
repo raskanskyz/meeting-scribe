@@ -579,7 +579,7 @@ export default function RecordView({
                     ? "While paused, a marker saves its time and note without a still."
                     : settings.offlineMode
                       ? "Each marker also saves a still of the recorded screen in the meeting's folder. Offline mode is on, so nothing is sent."
-                      : "Each marker also saves a still of the recorded screen. Stills go to the AI tool with the summary, even when Screen context is off."}
+                      : "Each marker also saves a still of the recorded screen. Stills go to the AI tool with the summary and with questions you ask, even when Screen context is off."}
               </span>
             </div>
             {notes.saveFailed && (

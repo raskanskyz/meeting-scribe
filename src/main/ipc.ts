@@ -1488,11 +1488,20 @@ export function registerIpc(win: BrowserWindow): void {
             readJson<TranscriptSegment[]>(path.join(dir, "transcript.json")),
           ]);
           if (!meta || !Array.isArray(segments) || !segments.length) return null;
+          // notes and stills are kept only with this Mac's own recordings
+          const own = recordingFolder(loadSettings().recordingsDir, id);
+          const notes = own ? await readNotes(own) : null;
+          const images = own
+            ? await collectMeetingImages(own, loadSettings(), null)
+            : null;
           return {
             title: meta.title,
             createdAt: meta.createdAt,
             speakers: meta.speakers ?? [],
             segments,
+            notes,
+            images,
+            release: async () => images?.cleanup(),
           };
         },
       }),

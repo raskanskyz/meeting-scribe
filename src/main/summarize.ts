@@ -290,7 +290,14 @@ export async function generateSummary(llm: Llm, input: SummaryInput): Promise<Me
   const context = meetingContext(
     input.notes,
     input.images,
-    'Use it ONLY as supporting context for what the meeting covered (names, documents, tools, figures on screen). The summary must still be grounded in what was said.',
+    {
+      notes:
+        'Treat them as guidance on what matters to them: make sure the summary covers these points, and prefer their spelling of names and terms.',
+      markers:
+        'A marker says that moment matters to them: make sure the summary covers what was being said around it.',
+      screen:
+        'Use it ONLY as supporting context for what the meeting covered (names, documents, tools, figures on screen). The summary must still be grounded in what was said.'
+    },
     llm.provider.imageHint
   )
   const parsed = await llmJson(
