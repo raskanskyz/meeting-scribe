@@ -53,7 +53,8 @@ for (const [channel, value] of Object.entries(replies)) {
   ipcMain.handle(channel, () => value);
 }
 
-async function checkTranscript(width, height) {
+async function checkTranscript(width, height, transcribeDuringCall) {
+  Object.assign(replies["settings:get"], { offlineMode: false, transcribeDuringCall });
   const win = new BrowserWindow({
     width,
     height,
@@ -109,14 +110,37 @@ async function checkTranscript(width, height) {
         `${width}px: timestamp ${row.label} has no gap before the English transcript text`);
     }
     console.log(`${width}px: ${rows.length} transcript rows have separate bands and readable timestamps`);
+
+    return await win.webContents.executeJavaScript(`new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        observer.disconnect();
+        reject(new Error('The recording page did not render its note'));
+      }, 5000);
+      const observer = new MutationObserver(() => {
+        const note = document.querySelector('p.note');
+        if (!note) return;
+        clearTimeout(timer);
+        observer.disconnect();
+        resolve(note.innerText);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', metaKey: true }));
+    })`);
   } finally {
     win.destroy();
   }
 }
 
 app.whenReady().then(async () => {
-  await checkTranscript(1440, 900);
-  await checkTranscript(860, 600);
+  const noteWithLiveOn = await checkTranscript(1440, 900, true);
+  const noteWithLiveOff = await checkTranscript(860, 600, false);
+  // The recording page must describe transcription timing accurately with the switch on or off.
+  const expected = "The app may transcribe during the call. After you stop, it finishes the transcript, " +
+    "names speakers by voice, then polishes and summarizes the text.";
+  assert.deepEqual({ noteWithLiveOn, noteWithLiveOff }, {
+    noteWithLiveOn: expected,
+    noteWithLiveOff: expected,
+  });
 }).then(() => app.exit(0), (error) => {
   console.error(error);
   app.exit(1);
