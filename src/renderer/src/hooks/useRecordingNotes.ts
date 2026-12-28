@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { lastSave } from "../lastSave";
 import { MARKERS_MAX, type Marker } from "../../../shared/types";
 import type { useRecorder } from "./useRecorder";
 
@@ -7,8 +8,6 @@ import type { useRecorder } from "./useRecorder";
 const SAVE_EVERY_MS = 800;
 // the longest Stop waits for notes and stills still on their way to disk
 const FLUSH_MS = 2000;
-
-const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
  * The notes and markers of the recording in progress. They live here while it
@@ -37,25 +36,29 @@ export function useRecordingNotes(recorder: ReturnType<typeof useRecorder>) {
     setMarkersState(next);
   }, []);
 
-  const save = useCallback(async (): Promise<void> => {
+  /** Stores what is typed and flagged now; false when main did not store it. */
+  const save = useCallback(async (): Promise<boolean> => {
     window.clearTimeout(timer.current);
     timer.current = undefined;
     const id = sessionId();
-    if (!id) return;
-    try {
-      // `still` is main's to set: it names a still only once the file exists
-      await api.recNotes(id, {
+    if (!id) return false;
+    // `still` is main's to set: it names a still only once the file exists
+    const stored = await api
+      .recNotes(id, {
         notes: doc.current.notes,
         markers: doc.current.markers.map(({ id, t, note }) => ({
           id,
           t,
           note,
         })),
-      });
-      setSaveFailed(false);
-    } catch {
-      setSaveFailed(true);
-    }
+      })
+      .then(
+        // null: main no longer takes notes for this recording
+        (kept) => kept !== null,
+        () => false,
+      );
+    setSaveFailed(!stored);
+    return stored;
   }, [sessionId]);
 
   const saveSoon = useCallback(() => {
@@ -126,15 +129,16 @@ export function useRecordingNotes(recorder: ReturnType<typeof useRecorder>) {
 
   /**
    * Stores what is typed and waits, briefly, for stills still being written.
-   * A recording that was never typed in or flagged sends nothing.
+   * A recording that was never typed in or flagged sends nothing. Resolves
+   * false when the notes and markers were not stored within that wait: the
+   * recording page is leaving, so its own warning would never be seen and the
+   * caller has to say so where the person lands.
    */
-  const flush = useCallback(async (): Promise<void> => {
-    if (!touched.current) return;
-    await Promise.race([
-      Promise.allSettled([save(), ...stills.current]),
-      wait(FLUSH_MS),
-    ]);
-  }, [save]);
+  const flush = useCallback(
+    async (): Promise<boolean> =>
+      !touched.current || lastSave(save(), stills.current, FLUSH_MS),
+    [save],
+  );
 
   // the next recording starts empty, however the last one ended
   useEffect(() => {

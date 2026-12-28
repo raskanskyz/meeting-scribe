@@ -3,7 +3,7 @@
 // add-on's goal). A link keeps pointing at that moment after the transcript
 // is written again.
 import assert from "node:assert/strict";
-import { citedRow } from "../src/renderer/src/ask.ts";
+import { askSends, citedRow } from "../src/renderer/src/ask.ts";
 
 // rows as transcript.json stores them
 const segs = [
@@ -21,5 +21,26 @@ assert.equal(citedRow(again, { seg: 2, start: 10.5 }), 3);
 
 // nothing is spoken at that moment any more: the link has no row to show
 assert.equal(citedRow(segs.slice(0, 2), { seg: 2, start: 10.5 }), -1);
+
+// Intent, from the request for notes and markers while recording ("Ask
+// receives the same notes, markers and stills") and its review: the hint under
+// the question field names everything a question sends, also before the page
+// has read the meeting's notes.
+assert.equal(
+  askSends(null),
+  "this meeting's transcript and any of its notes, markers and marker stills",
+);
+assert.equal(askSends({ notes: "", markers: [] }), "this meeting's transcript");
+assert.equal(
+  askSends({ notes: "Ask Jordan who holds the signing certificate.", markers: [] }),
+  "this meeting's transcript, notes and markers",
+);
+assert.equal(
+  askSends({
+    notes: "",
+    markers: [{ id: 1, t: 12.4, note: "Signing failure", still: "marker-01.jpg" }],
+  }),
+  "this meeting's transcript, notes, markers and marker stills",
+);
 
 console.log("ask ok");

@@ -13,6 +13,8 @@ interface Props {
   /** shown between the lines, at their times */
   markers: Marker[];
   onStill: (marker: Marker) => void;
+  /** the meeting has audio to play; a marker's time is a control only then */
+  playable: boolean;
   curTime: number;
   /** keep the segment being played in view */
   follow: boolean;
@@ -37,6 +39,7 @@ export default function Transcript({
   segs,
   markers,
   onStill,
+  playable,
   curTime,
   follow,
   colorOf,
@@ -63,7 +66,7 @@ export default function Transcript({
         key={`m${m.id}`}
         recId={recId}
         marker={m}
-        onSeek={onSeek}
+        onSeek={playable ? onSeek : undefined}
         onStill={onStill}
       />
     ));

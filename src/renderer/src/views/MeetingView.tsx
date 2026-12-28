@@ -49,6 +49,8 @@ interface Props {
   job?: AiJobType;
   /** outcome of the last finished AI job for this recording */
   notice?: AiNotice;
+  /** the last notes save of this recording was not confirmed when it ended */
+  notesUnsaved?: boolean;
   /** transcription progress for this recording (owned by App) */
   progress?: TranscribeProgress;
   /** what is known of the running job's optional steps (owned by App) */
@@ -95,6 +97,7 @@ export default function MeetingView({
   rec,
   job,
   notice,
+  notesUnsaved,
   progress,
   run,
   plan,
@@ -482,6 +485,13 @@ export default function MeetingView({
           </div>
 
           {copyError && <p className="warn-banner">{copyError}</p>}
+          {notesUnsaved && (
+            <p className="warn-banner" role="status">
+              This recording was saved, but saving your last notes and markers
+              did not finish in time. The notes and markers below may be missing
+              your latest changes.
+            </p>
+          )}
 
           {rec.link && rec.link.ids.length > 1 && (
             <section className="captures" aria-label="Captures of this meeting">
@@ -941,6 +951,7 @@ export default function MeetingView({
                   segs={segs}
                   markers={markers}
                   onStill={setStill}
+                  playable={canPlay}
                   curTime={curTime}
                   follow={follow}
                   colorOf={colorOf}
@@ -955,7 +966,7 @@ export default function MeetingView({
         </article>
       </div>
 
-      {!rec.audioDeletedAt && rec.tracks.length > 0 && (
+      {canPlay && (
         <MeetingPlayer
           recId={rec.id}
           tracks={rec.tracks}
