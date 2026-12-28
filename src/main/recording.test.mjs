@@ -763,7 +763,11 @@ for (const [job, start] of JOBS) {
 // Intent, decided for the same request: a summary waits briefly for a marker's
 // still that is still being saved, and says when one missed it; making the
 // summary again then uses the still.
-/** A recorded and transcribed meeting whose one marker's still the disk has not taken yet. */
+/**
+ * A recorded and transcribed meeting with two markers: the still of the first
+ * is one the disk has not taken yet, the second was pressed without a screen
+ * recording and has none.
+ */
 async function meetingWithStillOnItsWay(t, parts = {}) {
   const disk = slowDisk(STILL_BYTES);
   const tool = aiTool(() => SUMMARY_REPLY);
@@ -771,7 +775,10 @@ async function meetingWithStillOnItsWay(t, parts = {}) {
   const { id } = await app.invoke("rec:begin");
   const dir = path.join(app.recordingsDir, id);
   await app.invoke("rec:append", id, "mic", MIC_CHUNK);
-  await app.invoke("rec:notes", id, { markers: [{ id: 1, t: 12.4, note: "Signing failure" }] });
+  await app.invoke("rec:notes", id, { markers: [
+    { id: 1, t: 12.4, note: "Signing failure" },
+    { id: 2, t: 41.3, note: "New ship date" },
+  ] });
   const still = app.invoke("rec:still", id, 1, bytes(STILL));
   await disk.holding;
   await app.invoke("rec:finish", id, {
@@ -798,6 +805,7 @@ test("a summary made while the disk still holds a still goes without it and says
   // the summary's wait for the still is over at once
   const m = await meetingWithStillOnItsWay(t, { globals: { setTimeout: (fn) => setTimeout(fn, 0) } });
   const { summary: first } = await m.app.invoke("summary:generate", m.id);
+  // the marker that never had a still is not one that missed the summary
   assert.equal(first.stillsMissed, 1);
   assert.equal(m.saved().stillsMissed, 1);
   assert.equal(m.tool.starts.length, 1);
