@@ -82,14 +82,15 @@ async function waitForPort(port, child) {
  * `requests` is every request that reached the server, counted by a proxy in
  * front of it, so "zero requests" is observed outside the code under test.
  */
-export async function startS3Server() {
+export async function startS3Server({ virtualHosted = false } = {}) {
   const bin = await rcloneBinary();
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "ms-s3-"));
   fs.mkdirSync(path.join(data, BUCKET));
   const backPort = await freePort();
   const child = spawn(
     bin,
-    ["serve", "s3", data, "--addr", `127.0.0.1:${backPort}`, "--auth-key", `${ACCESS_KEY_ID},${SECRET_ACCESS_KEY}`],
+    ["serve", "s3", data, "--addr", `127.0.0.1:${backPort}`, "--auth-key", `${ACCESS_KEY_ID},${SECRET_ACCESS_KEY}`,
+      ...(virtualHosted ? ["--force-path-style=false"] : [])],
     { stdio: "ignore" },
   );
   try {
@@ -122,6 +123,23 @@ export async function startS3Server() {
     secretAccessKey: SECRET_ACCESS_KEY,
     dataDir: data,
     requests,
+    // Keep the signed Host and path intact while routing reserved test hostnames to loopback.
+    request: (url, { method, headers, body }) => new Promise((resolve, reject) => {
+      const req = http.request({
+        host: "127.0.0.1", port: proxy.address().port,
+        path: `${url.pathname}${url.search}`, method, headers: { ...headers, host: url.host },
+      }, (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("error", reject);
+        res.on("end", () => resolve(new Response(
+          method === "HEAD" || res.statusCode === 204 ? null : Buffer.concat(chunks),
+          { status: res.statusCode, headers: res.headers },
+        )));
+      });
+      req.on("error", reject);
+      req.end(body);
+    }),
     async stop() {
       proxy.closeAllConnections();
       await new Promise((r) => proxy.close(r));

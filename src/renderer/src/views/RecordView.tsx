@@ -628,9 +628,9 @@ export default function RecordView({
         )}
 
         <p className="note">
-          Nothing is transcribed while you record. After you stop, the recording
-          is transcribed, its speakers are named by voice, and the transcript is
-          polished and summarized.
+          The app may transcribe during the call. After you stop, it finishes
+          the transcript, names speakers by voice, then polishes and summarizes
+          the text.
         </p>
         <p className="hint">
           The mic and the call are saved as separate tracks.

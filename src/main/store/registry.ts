@@ -8,7 +8,7 @@ import type {
   StoreState,
   StoreTestResult,
 } from "../../shared/types.ts";
-import { assertS3Target, s3Store } from "./s3Store.ts";
+import { assertS3ServiceEndpoint, assertS3Target, s3Store } from "./s3Store.ts";
 import type { Vault } from "./secrets.ts";
 import { StoreError, type Store } from "./types.ts";
 
@@ -250,6 +250,7 @@ export function createRegistry(env: {
         // That wait happens here, outside the queue, so other changes go on; the
         // queue then checks that the store and its keys are what was unlocked.
         const was = env.loadSettings().stores.find((c) => c.id === id);
+        if (keys || !was || targetOf(was) !== target) assertS3ServiceEndpoint(config.endpoint, config.bucket);
         const stamp = `${JSON.stringify(was ?? null)}${keysEpoch}`;
         let kept: StoreKeys | null = null;
         if (!keys && was && targetOf(was) !== target) {
@@ -340,6 +341,8 @@ export function createRegistry(env: {
     async test(config, keys, role = "library") {
       if (offline()) return { ok: false, error: OFFLINE_MESSAGE };
       try {
+        const probed = tidy(config);
+        assertS3ServiceEndpoint(probed.endpoint, probed.bucket);
         const saved = () => env.loadSettings().stores.find((c) => c.id === config.id);
         const before = JSON.stringify(saved() ?? null);
         const useKeys = keys ?? (await env.vault.get(config.id));
@@ -355,7 +358,6 @@ export function createRegistry(env: {
         }
         // nor to a form that names another address, such as one opened before
         // the store was edited; keys typed into the form go wherever it says
-        const probed = tidy(config);
         if (!keys && useKeys && useKeys.target !== targetOf(probed))
           return { ok: false, error: "These saved keys belong to this store's saved address, not the one in this form. Reopen the store, or enter the keys to test this address." };
         const store = guard(build(probed, useKeys));
