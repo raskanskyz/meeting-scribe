@@ -195,12 +195,12 @@ export interface Marker {
   still?: string;
 }
 
-/** What was typed and flagged during a recording: notes.json in its folder. */
 /** what one recording may hold; the page stops at these and main enforces them */
 export const NOTES_MAX_CHARS = 20_000;
 export const MARKER_NOTE_MAX_CHARS = 300;
 export const MARKERS_MAX = 200;
 
+/** What was typed and flagged during a recording: notes.json in its folder. */
 export interface MeetingNotes {
   notes: string;
   markers: Marker[];
