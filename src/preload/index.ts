@@ -228,7 +228,6 @@ const api = {
   askHistory: (id: string): Promise<AskTurn[]> => ipcRenderer.invoke("ask:history", id),
   liveAskStatus: (id: string): Promise<string | null> => ipcRenderer.invoke("ask:liveStatus", id),
   cancelAsk: (id: string): Promise<void> => ipcRenderer.invoke("ask:cancel", id),
-  askBusy: (id: string): Promise<boolean> => ipcRenderer.invoke("ask:busy", id),
 
   getSpeakers: (id: string): Promise<SpeakerInfo[]> =>
     ipcRenderer.invoke("speakers:get", id),

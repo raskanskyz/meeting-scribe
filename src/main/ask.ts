@@ -184,7 +184,6 @@ export async function askMeeting(
 export interface AskSources {
   offline: () => boolean
   signal?: AbortSignal
-  requireImages?: boolean
   llm: () => Promise<{ llm: Llm } | { error: string }>
   /** null when the meeting has no transcript to read */
   meeting: () => Promise<AskMeeting | null>
@@ -213,9 +212,8 @@ export async function answerQuestion(question: unknown, from: AskSources): Promi
       if (from.signal?.aborted) return { error: 'Question cancelled.' }
       const { llm } = active
       const context = meetingContext(meeting.notes, meeting.images, ASK_USE, llm.provider.imageHint)
-      if (from.requireImages && meeting.notes?.markers.some((marker) => marker.still) && (!context.withImages || !llm.provider.supportsImages))
-        return { error: 'The marker stills could not be prepared. Try the question again.' }
-      if (context.withImages) {
+      let omittedStills = !!meeting.notes?.markers.some((marker) => marker.still) && (!context.withImages || !llm.provider.supportsImages)
+      if (context.withImages && llm.provider.supportsImages) {
         const { text, dir, files } = context.withImages
         try {
           return {
@@ -224,14 +222,15 @@ export async function answerQuestion(question: unknown, from: AskSources): Promi
               images: llm.provider.supportsImages ? { dir, files } : undefined
             }, from.signal)
           }
-        } catch (error) {
-          if (from.requireImages) throw error
-          /* asked again below, in words only */
+        } catch {
+          omittedStills = true
         }
         if (from.offline()) return { error: ASK_OFFLINE }
         if (from.signal?.aborted) return { error: 'Question cancelled.' }
       }
-      return { answer: await askMeeting(llm, meeting, asked.question, { text: context.text }, from.signal) }
+      const answer = await askMeeting(llm, meeting, asked.question, { text: context.text }, from.signal)
+      if (omittedStills) answer.warning = 'Marker stills were not sent with this answer.'
+      return { answer }
     } finally {
       await meeting.release?.().catch(() => {})
     }

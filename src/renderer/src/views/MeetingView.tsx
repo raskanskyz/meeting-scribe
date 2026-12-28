@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -18,6 +17,7 @@ import { speakerLabel, TRACK_NAME } from "../speakerLabel";
 import { processingSteps, type StepPlan, type StepRun } from "../steps";
 import { textDir } from "../textDir";
 import Tick from "../components/Tick";
+import AskAnswer from "../components/AskAnswer";
 import MeetingPlayer, {
   type PlayerHandle,
   type RibbonSpan,
@@ -129,6 +129,7 @@ export default function MeetingView({
   const [notes, setNotes] = useState<MeetingNotes | null>(null);
   const [history, setHistory] = useState<AskTurn[]>([]);
   const [historyError, setHistoryError] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
   // false while `notes` was read with a save or a still on its way into the
   // folder: the question hint names what is sent only from a read made after
   const [notesWhole, setNotesWhole] = useState(false);
@@ -333,9 +334,10 @@ export default function MeetingView({
 
   useEffect(() => {
     let active = true;
+    setHistoryLoaded(false);
     api.askHistory(rec.id).then((turns) => {
-      if (active) { setHistory(turns); setHistoryError(false); }
-    }).catch(() => { if (active) setHistoryError(true); });
+      if (active) { setHistory(turns); setHistoryError(false); setHistoryLoaded(true); }
+    }).catch(() => { if (active) { setHistoryError(true); setHistoryLoaded(true); } });
     return () => { active = false; };
   }, [rec.id, ask?.answer]);
 
@@ -799,20 +801,13 @@ export default function MeetingView({
                   : ai === null
                     ? "Checking for the AI tool…"
                     : ai.available
-                      ? `Sends your question and ${askSends(notesWhole ? notes : null)} to your locally installed ${ai.name}, on your own login.`
+                      ? `Sends your question, ${askSends(notesWhole ? notes : null)}${history.length || !historyLoaded ? ", and earlier questions and answers" : ""} to your locally installed ${ai.name}, on your own login.`
                       : `${ai.reason}. Install ${ai.name} and sign in to ask, pick another tool or set the binary path in Settings.`}
               </p>
               {historyError && <div className="warn-banner">The saved conversation could not be read.</div>}
-              {history.filter((turn, i) => !(answered && i === history.length - 1 && turn.question === ask?.question)).map((turn, index) => (
-                <div className="ask-a" key={index}>
-                  <p className="ask-asked" dir={textDir(turn.question)}>{turn.question}</p>
-                  <p className="ask-text" dir={textDir(turn.answer.parts.map((part) => part.text).join(" "))}>
-                    {turn.answer.parts.map((part, i) => <Fragment key={i}>{part.text}{part.cites.map((cite, j) => (
-                      <Fragment key={j}>{" "}{hasText ? <button type="button" className="ask-cite" dir="ltr" onClick={() => openCite(cite)}>{citeLabel(cite)}</button> : <span dir="ltr">{fmtTs(cite.start)}</span>}</Fragment>
-                    ))}</Fragment>)}
-                  </p>
-                  <p className="ask-meta">Answered by local {turn.answer.provider} · {turn.answer.model}</p>
-                </div>
+              {answered && !asking && <AskAnswer question={ask.question} answer={answered} onCite={hasText ? openCite : undefined} citeLabel={citeLabel} />}
+              {history.filter((turn, i) => !(answered && i === history.length - 1 && turn.question === ask?.question && JSON.stringify(turn.answer) === JSON.stringify(answered))).slice().reverse().map((turn, index) => (
+                <AskAnswer key={index} question={turn.question} answer={turn.answer} onCite={hasText ? openCite : undefined} citeLabel={citeLabel} />
               ))}
               {asking && (
                 <div className="ask-a">
@@ -826,53 +821,6 @@ export default function MeetingView({
               )}
               {ask?.error && !asking && (
                 <div className="warn-banner">{ask.error}</div>
-              )}
-              {answered && !asking && (
-                <div className="ask-a">
-                  <p className="ask-asked" dir={textDir(ask.question)}>
-                    {ask.question}
-                  </p>
-                  <p
-                    className="ask-text"
-                    dir={textDir(answered.parts.map((p) => p.text).join(" "))}
-                  >
-                    {answered.parts.map((part, i) => {
-                      // the mark closing a statement stays on the line of the
-                      // statement's last link, never alone on the next one
-                      const closing = (text = "") =>
-                        /^[.,;:!?)\]…]+/.exec(text)?.[0] ?? "";
-                      const close = closing(answered.parts[i + 1]?.text);
-                      const text = answered.parts[i - 1]?.cites.length
-                        ? part.text.slice(closing(part.text).length)
-                        : part.text;
-                      return (
-                        <Fragment key={i}>
-                          {text}
-                          {part.cites.map((cite, j) => (
-                            <Fragment key={cite.seg}>
-                              {" "}
-                              <span className="ask-link">
-                                <button
-                                  type="button"
-                                  className="ask-cite"
-                                  dir="ltr"
-                                  title="Show this moment in the transcript"
-                                  onClick={() => openCite(cite)}
-                                >
-                                  {citeLabel(cite)}
-                                </button>
-                                {j === part.cites.length - 1 && close}
-                              </span>
-                            </Fragment>
-                          ))}
-                        </Fragment>
-                      );
-                    })}
-                  </p>
-                  <p className="ask-meta">
-                    Answered by local {answered.provider} · {answered.model}
-                  </p>
-                </div>
               )}
             </section>
           )}

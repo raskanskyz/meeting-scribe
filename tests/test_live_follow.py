@@ -119,7 +119,7 @@ def follow_growing_file(rec: Path, language="en", pieces=8, interval=0.4, ask=Tr
                 os.write(w, b'{"cmd":"pause"}\n')
             os.write(w, b'{"cmd":"snapshot","id":"question"}\n')
             if paused:
-                if snapshot_done.wait(3):
+                if not snapshot_done.wait(20):
                     pause_violation.set()
                 os.write(w, b'{"cmd":"resume"}\n')
             snapshot_done.wait(20)
@@ -144,9 +144,9 @@ tmp = Path(tempfile.mkdtemp())
 try:
     rec = tmp / "rec"
     rec.mkdir()
-    # A question must not bypass the thermal or Low Power Mode pause.
+    # The saved plan catches up on request even during a thermal or Low Power pause.
     tracks = follow_growing_file(rec, paused=True)
-    assert not pause_violation.is_set(), "a snapshot ran while transcription was paused"
+    assert not pause_violation.is_set(), "a snapshot did not catch up while transcription was paused"
     got = rows(rec)
 
     audio, spans = batch_spans()

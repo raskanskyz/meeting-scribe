@@ -289,6 +289,8 @@ export interface AskAnswer {
   /** the AI tool that answered and the model it was asked for */
   provider: string;
   model: string;
+  /** Context omitted or an answer that could not be stored. */
+  warning?: string;
 }
 
 export interface AskTurn {

@@ -12,6 +12,7 @@ export async function readChat(dir: string): Promise<AskTurn[]> {
       typeof turn?.question === 'string' &&
       typeof turn?.answer?.provider === 'string' &&
       typeof turn?.answer?.model === 'string' &&
+      (turn.answer.warning === undefined || typeof turn.answer.warning === 'string') &&
       Array.isArray(turn?.answer?.parts) &&
       turn.answer.parts.every((part: unknown) => {
         const p = part as { text?: unknown; cites?: unknown } | null

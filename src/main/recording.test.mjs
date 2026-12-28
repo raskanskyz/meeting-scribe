@@ -98,6 +98,7 @@ function recordingApp(t, model, settings = {}, parts = {}) {
         run.cancel = () => { run.cancelled = true; setTimeout(() => { order.push("live exited"); exit(143); }, 5); };
         run.send = (m) => {
           run.sent.push(m);
+          if (m.cmd === "snapshot") parts.onSnapshot?.();
           if (m.cmd === "snapshot" && parts.snapshot)
             queueMicrotask(() => _onEvent({ type: "snapshot", id: m.id, segments: parts.snapshot }));
         };
@@ -877,10 +878,8 @@ test("switching Offline on cancels an in-call question without saving its answer
   const { id } = await app.invoke("rec:begin");
   const answer = app.invoke("ask:question", id, "What meeting is this?", { title: "Remote control design", elapsed: 80 });
   await running;
-  assert.equal(await app.invoke("ask:busy", id), true);
   await app.invoke("settings:set", { offlineMode: true });
   assert.match((await answer).error, /cancelled|Offline/i);
-  assert.equal(await app.invoke("ask:busy", id), false);
   assert.equal(fs.existsSync(path.join(app.recordingsDir, id, "chat.json")), false);
   assert.equal(fs.existsSync(path.join(app.recordingsDir, id)), true);
 });
@@ -902,4 +901,73 @@ test("an old recording cannot ask against the next recording's transcriber", asy
   assert.ok(result.error);
   assert.equal(tool.starts.length, 0);
   assert.equal(app.liveRuns[1].sent.filter((entry) => entry.cmd === "snapshot").length, 0);
+});
+
+test('a snapshotted recording question finishes and saves after Stop', async (t) => {
+  // The accepted plan keeps the conversation with the meeting after Stop.
+  const { reference } = JSON.parse(fs.readFileSync(new URL('./share/fixtures/ami/ES2004b.json', import.meta.url)));
+  let started, finish;
+  const running = new Promise((resolve) => { started = resolve; });
+  const tool = aiTool(() => new Promise((resolve) => { finish = resolve; started(); }));
+  const app = recordingApp(t, MLX, online, { ai: tool, snapshot: reference.slice(7, 9) });
+  const { id } = await app.invoke('rec:begin');
+  await app.invoke('rec:append', id, 'mic', MIC_CHUNK);
+  const answer = app.invoke('ask:question', id, 'What meeting is this?', { title: 'Remote control design', elapsed: 80 });
+  await running;
+  await app.invoke('rec:finish', id, { title: 'Meeting', createdAt: '2026-12-21T10:02:41.000Z', durationSec: 90, tracks: ['mic'] });
+  finish('The second meeting starts [L0].');
+  assert.ok((await answer).answer);
+  assert.equal((await app.invoke('ask:history', id))[0].question, 'What meeting is this?');
+});
+
+test('an unreadable conversation is preserved while a new question receives an unsaved answer', async (t) => {
+  // A damaged saved conversation must not make questions unusable or overwrite it.
+  const { reference } = JSON.parse(fs.readFileSync(new URL('./share/fixtures/ami/ES2004b.json', import.meta.url)));
+  const tool = aiTool(() => 'The second meeting starts [L0].');
+  const app = recordingApp(t, MLX, online, { ai: tool, snapshot: reference.slice(7, 9) });
+  const { id } = await app.invoke('rec:begin');
+  const file = path.join(app.recordingsDir, id, 'chat.json');
+  fs.writeFileSync(file, '[{"question":');
+  const result = await app.invoke('ask:question', id, 'What meeting is this?', { title: 'Remote control design', elapsed: 80 });
+  assert.ok(result.answer);
+  assert.match(result.answer.warning, /not saved/);
+  assert.equal(fs.readFileSync(file, 'utf8'), '[{"question":');
+});
+
+test('a completed question stays visible when its conversation cannot be saved', async (t) => {
+  // A storage error must not discard the answer the provider already returned.
+  const { reference } = JSON.parse(fs.readFileSync(new URL('./share/fixtures/ami/ES2004b.json', import.meta.url)));
+  const tool = aiTool(() => 'The second meeting starts [L0].');
+  const app = recordingApp(t, MLX, online, { ai: tool, snapshot: reference.slice(7, 9) });
+  const { id } = await app.invoke('rec:begin');
+  fs.mkdirSync(path.join(app.recordingsDir, id, 'chat.json.tmp'));
+  const result = await app.invoke('ask:question', id, 'What meeting is this?', { title: 'Remote control design', elapsed: 80 });
+  assert.ok(result.answer);
+  assert.match(result.answer.warning, /could not be saved/);
+  assert.equal(fs.existsSync(path.join(app.recordingsDir, id, 'chat.json')), false);
+});
+
+test('a setting enabled mid-call starts live questions only in the next recording', async (t) => {
+  // The Settings hint says live transcription settings apply to the next recording.
+  const app = recordingApp(t, MLX, { ...online, transcribeDuringCall: false });
+  const { id } = await app.invoke('rec:begin');
+  assert.match(await app.invoke('ask:liveStatus', id), /next recording/);
+  await app.invoke('settings:set', { transcribeDuringCall: true });
+  assert.match(await app.invoke('ask:liveStatus', id), /next recording/);
+  assert.equal(app.liveRuns.length, 0);
+});
+
+test('Stop explains a question that had not yet obtained its snapshot', async (t) => {
+  // A stopped recording cannot supply an unfinished live transcript.
+  let ready;
+  const snapshotRequested = new Promise((resolve) => { ready = resolve; });
+  const tool = aiTool(() => 'The second meeting starts [L0].');
+  const app = recordingApp(t, MLX, online, { ai: tool, onSnapshot: ready });
+  const { id } = await app.invoke('rec:begin');
+  await app.invoke('rec:append', id, 'mic', MIC_CHUNK);
+  const pending = app.invoke('ask:question', id, 'What meeting is this?', { title: 'Remote control design', elapsed: 80 });
+  await snapshotRequested;
+  await app.invoke('rec:finish', id, { title: 'Meeting', createdAt: '2026-12-21T10:02:41.000Z', durationSec: 90, tracks: ['mic'] });
+  assert.match((await pending).error, /recording stopped/i);
+  assert.equal(tool.starts.length, 0);
 });

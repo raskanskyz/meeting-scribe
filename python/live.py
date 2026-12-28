@@ -21,7 +21,7 @@ line's text only when all of those match what it cut itself.
 
 stdin, one JSON per line: {"cmd":"pause"}, {"cmd":"resume"}, or
 {"cmd":"snapshot", "id":<request id>}; closing stdin stops it.
-stdout, JSON lines: ready, span, error. It is killed at Stop: the stretch still
+stdout, JSON lines: ready, span, snapshot, error. It is killed at Stop: the stretch still
 open then, and any one being transcribed, are left to the step after Stop.
 """
 import argparse
@@ -238,6 +238,7 @@ def main():
     chunks = queue.Queue(maxsize=64)  # bounded: while paused the files hold the backlog
     failed, state = [], {"paused": False, "stop": False}
     snapshots = queue.Queue()
+    cancelled = set()
 
     def control():
         for line in sys.stdin:
@@ -250,6 +251,8 @@ def main():
                 state["paused"] = cmd == "pause"
             elif cmd == "snapshot" and isinstance(message.get("id"), str):
                 snapshots.put(message["id"])
+            elif cmd == "cancel_snapshot" and isinstance(message.get("id"), str):
+                cancelled.add(message["id"])
         state["stop"] = True  # the app is gone or closed our stdin
 
     threading.Thread(target=control, daemon=True).start()
@@ -265,14 +268,18 @@ def main():
         if failed:
             T.emit(type="error", message=failed[0])
             sys.exit(1)
-        if state["paused"]:
-            time.sleep(0.2)
-            continue
+        if snapshot_id in cancelled:
+            cancelled.discard(snapshot_id)
+            snapshot_id = None
+            waiting.clear()
         if snapshot_id is None:
             try:
                 snapshot_id = snapshots.get_nowait()
             except queue.Empty:
                 pass
+            if snapshot_id in cancelled:
+                cancelled.discard(snapshot_id)
+                snapshot_id = None
             if snapshot_id is not None:
                 for name, track in tracks.items():
                     try:
@@ -302,6 +309,9 @@ def main():
             )
             T.emit(type="snapshot", id=snapshot_id, segments=segments)
             snapshot_id = None
+        if state["paused"] and snapshot_id is None:
+            time.sleep(0.2)
+            continue
         try:
             name, a = chunks.get(timeout=0.5)
         except queue.Empty:

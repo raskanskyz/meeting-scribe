@@ -97,8 +97,9 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   The conversation is saved with the recording and continues on its meeting
   page after Stop, where cited times link to the final transcript. Cancel ends
   a running question. Offline mode blocks questions and cancels one in progress.
-  In-call questions require a downloaded MLX model and transcription during
-  the call to be enabled.
+  If a marker still cannot be used, Ask retries without stills and says they
+  were omitted. In-call questions require a downloaded MLX model and live
+  transcription to be enabled before recording starts.
 - **Screen context (opt-in, off by default)** - polish and summaries can also
   use up to 10 automatic screenshots of the screen recording, taken when the
   picture changed, plus the text read from them on-device with Apple Vision.
@@ -278,7 +279,9 @@ kept in a file only your macOS user can read.
 when you send the question, never before, and never another meeting. The notes
 you typed while recording that meeting, its markers and its marker stills (the
 first 10, with the text recognized in them) go with the question, as they do
-with its summary, whether screen context is on or off; the stills are copied to
+with its summary, whether screen context is on or off. If stills cannot be
+prepared or the tool rejects them, Ask retries without them and says so. The
+stills are copied to
 a temp folder that is deleted afterwards. The automatic screenshots of screen
 context are not sent with a question, also when screen context is on. Questions
 asked during a recording use the transcript available so far, labelled Mic and

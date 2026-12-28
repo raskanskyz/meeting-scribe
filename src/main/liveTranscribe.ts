@@ -143,14 +143,16 @@ export function createLiveTranscriber(deps: LiveDeps) {
       if (!r || signal?.aborted) return Promise.reject(new Error("Transcription is not running."));
       const id = randomUUID();
       return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => finish(new Error("Transcription did not catch up in time.")), 120_000);
+        const timeout = setTimeout(() => finish(new Error("Transcription did not catch up in time.")), 30 * 60_000);
         const abort = () => finish(new Error("Question cancelled."));
         const finish = (error?: Error, segments?: TranscriptSegment[]) => {
           clearTimeout(timeout);
           signal?.removeEventListener("abort", abort);
           snapshots.delete(id);
-          if (error) reject(error);
-          else resolve(segments ?? []);
+          if (error) {
+            r.proc.send({ cmd: "cancel_snapshot", id });
+            reject(error);
+          } else resolve(segments ?? []);
         };
         snapshots.set(id, { resolve: (segments) => finish(undefined, segments), reject: (error) => finish(error) });
         signal?.addEventListener("abort", abort, { once: true });
