@@ -8,7 +8,7 @@ import {
 } from "react";
 import { Check, Pencil, Sparkles } from "lucide-react";
 import { api } from "../api";
-import { citedRow, type AskState } from "../ask";
+import { askSends, citedRow, type AskState } from "../ask";
 import { fmtTs } from "../fmt";
 import { summaryClipboardSections } from "../summaryClipboard";
 import { SPEAKER_COLORS } from "../speakerColors";
@@ -24,6 +24,8 @@ import MeetingPlayer, {
 } from "../components/MeetingPlayer";
 import SpeakerTimeline, { type Lane } from "../components/SpeakerTimeline";
 import Transcript from "../components/Transcript";
+import MarkerRow from "../components/MarkerRow";
+import StillViewer from "../components/StillViewer";
 import ShareControl from "../components/ShareControl";
 import type { FoundLine } from "../components/Sidebar";
 import type { AiJobType, AiNotice } from "../aiJobs";
@@ -31,6 +33,8 @@ import { lineMarks, phrasePattern, searchText } from "../../../shared/search";
 import {
   ASK_MAX_QUESTION_CHARS,
   type AskCite,
+  type Marker,
+  type MeetingNotes,
   type ProviderStatus,
   type MeetingSummary,
   type RecordingMeta,
@@ -45,6 +49,11 @@ interface Props {
   job?: AiJobType;
   /** outcome of the last finished AI job for this recording */
   notice?: AiNotice;
+  /** the last notes save of this recording was not confirmed when it ended */
+  notesUnsaved?: boolean;
+  /** how many of that save and the markers' stills are still on their way
+   *  into the folder */
+  notesLanding?: number;
   /** transcription progress for this recording (owned by App) */
   progress?: TranscribeProgress;
   /** what is known of the running job's optional steps (owned by App) */
@@ -91,6 +100,8 @@ export default function MeetingView({
   rec,
   job,
   notice,
+  notesUnsaved,
+  notesLanding,
   progress,
   run,
   plan,
@@ -114,6 +125,11 @@ export default function MeetingView({
   const [segs, setSegs] = useState<TranscriptSegment[] | null>(null);
   const [speakers, setSpeakers] = useState<SpeakerInfo[]>([]);
   const [summary, setSummary] = useState<MeetingSummary | null>(null);
+  const [notes, setNotes] = useState<MeetingNotes | null>(null);
+  // false while `notes` was read with a save or a still on its way into the
+  // folder: the question hint names what is sent only from a read made after
+  const [notesWhole, setNotesWhole] = useState(false);
+  const [still, setStill] = useState<Marker | null>(null);
   const [showTx, setShowTx] = useState(true);
   const [editTitle, setEditTitle] = useState<string | null>(null);
   const [curTime, setCurTime] = useState(0);
@@ -156,6 +172,20 @@ export default function MeetingView({
     api.getTranscriptSegments(rec.id).then(setSegs);
     api.getSpeakers(rec.id).then(setSpeakers);
   }, [rec.id, job, progress?.phase]);
+
+  // the notes are also read again each time a save or a still that missed
+  // Stop's wait has landed: no job or transcription step marks that moment
+  useEffect(() => {
+    let live = true;
+    api.getNotes(rec.id).then((read) => {
+      if (!live) return;
+      setNotes(read);
+      setNotesWhole(!notesLanding);
+    });
+    return () => {
+      live = false;
+    };
+  }, [rec.id, job, progress?.phase, notesLanding]);
 
   // The summary is also read again after a tick, which the list beside this
   // page can make too. Only the newest read is shown: two quick ticks start
@@ -378,6 +408,8 @@ export default function MeetingView({
   );
 
   const hasText = segs !== null && lanes.length > 0;
+  const markers = notes?.markers ?? [];
+  const canPlay = !rec.audioDeletedAt && rec.tracks.length > 0;
 
   return (
     <div className="meeting">
@@ -473,6 +505,13 @@ export default function MeetingView({
           </div>
 
           {copyError && <p className="warn-banner">{copyError}</p>}
+          {notesUnsaved && (
+            <p className="warn-banner" role="status">
+              This recording was saved, but saving your last notes and markers
+              did not finish in time. The notes and markers below may be missing
+              your latest changes.
+            </p>
+          )}
 
           {rec.link && rec.link.ids.length > 1 && (
             <section className="captures" aria-label="Captures of this meeting">
@@ -702,6 +741,13 @@ export default function MeetingView({
                   )}
                 </p>
               )}
+              {!generating && !!summary?.stillsMissed && markers.length > 0 && (
+                <p className="hint" role="status">
+                  {summary.stillsMissed === 1
+                    ? "This summary was made before 1 marker's still had finished saving, so it does not use that still. A summary uses only a meeting's first 10 marker stills. If this still is one of them, regenerate the summary once it shows beside its marker to include it."
+                    : `This summary was made before the stills of ${summary.stillsMissed} markers had finished saving, so it does not use those stills. A summary uses only a meeting's first 10 marker stills. To include the ones that are among them, regenerate the summary once they show beside their markers.`}
+                </p>
+              )}
             </section>
           )}
 
@@ -741,7 +787,7 @@ export default function MeetingView({
                   : ai === null
                     ? "Checking for the AI tool…"
                     : ai.available
-                      ? `Sends your question and this meeting's transcript to your locally installed ${ai.name}, on your own login.`
+                      ? `Sends your question and ${askSends(notesWhole ? notes : null)} to your locally installed ${ai.name}, on your own login.`
                       : `${ai.reason}. Install ${ai.name} and sign in to ask, pick another tool or set the binary path in Settings.`}
               </p>
               {asking && (
@@ -807,6 +853,15 @@ export default function MeetingView({
             </section>
           )}
 
+          {notes?.notes && (
+            <section aria-label="Notes">
+              <h2 className="a-h">Notes</h2>
+              <p className="sum notes-text" dir={textDir(notes.notes)}>
+                {notes.notes}
+              </p>
+            </section>
+          )}
+
           {rec.hasScreen && (
             <section aria-label="Screen recording">
               <h2 className="a-h">Screen recording</h2>
@@ -862,6 +917,26 @@ export default function MeetingView({
             </section>
           )}
 
+          {/* without a transcript to sit in, the markers stand on their own */}
+          {segs !== null && segs.length === 0 && markers.length > 0 && (
+            <section aria-label="Markers">
+              <div className="rule">
+                <h2>Markers</h2>
+              </div>
+              <div className="tx">
+                {markers.map((m) => (
+                  <MarkerRow
+                    key={m.id}
+                    recId={rec.id}
+                    marker={m}
+                    onSeek={canPlay ? seek : undefined}
+                    onStill={setStill}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
           {segs !== null && segs.length > 0 && (
             <section aria-label="Transcript">
               <div className="rule">
@@ -899,7 +974,11 @@ export default function MeetingView({
               {lintMsg && !linting && <p className="hint">{lintMsg}</p>}
               {showTx && (
                 <Transcript
+                  recId={rec.id}
                   segs={segs}
+                  markers={markers}
+                  onStill={setStill}
+                  playable={canPlay}
                   curTime={curTime}
                   follow={follow}
                   colorOf={colorOf}
@@ -914,17 +993,26 @@ export default function MeetingView({
         </article>
       </div>
 
-      {!rec.audioDeletedAt && rec.tracks.length > 0 && (
+      {canPlay && (
         <MeetingPlayer
           recId={rec.id}
           tracks={rec.tracks}
           durationSec={rec.durationSec}
           ribbon={ribbon}
+          markers={markers}
           onTime={setCurTime}
           handleRef={playerRef}
           follower={rec.hasScreen ? screenVideoRef : undefined}
           follow={follow}
           onFollow={segs?.length ? setFollow : undefined}
+        />
+      )}
+
+      {still && (
+        <StillViewer
+          recId={rec.id}
+          marker={still}
+          onClose={() => setStill(null)}
         />
       )}
     </div>

@@ -1,3 +1,4 @@
+import { Flag } from "lucide-react";
 import { fmtClock } from "../fmt";
 import type { useRecorder } from "../hooks/useRecorder";
 import LevelMeter from "./LevelMeter";
@@ -5,6 +6,8 @@ import LevelMeter from "./LevelMeter";
 interface Props {
   recorder: ReturnType<typeof useRecorder>;
   title: string;
+  /** markers added so far: the sign that ⌘M landed, on any page */
+  markers: number;
   /** show the recording page */
   onOpen: () => void;
   onStop: () => void;
@@ -24,6 +27,7 @@ const STATE = {
 export default function RecordBar({
   recorder,
   title,
+  markers,
   onOpen,
   onStop,
   onDiscard,
@@ -47,6 +51,16 @@ export default function RecordBar({
         <span className="recbar-clock">{fmtClock(elapsed)}</span>
         <span className="recbar-title">{title.trim() || "Untitled meeting"}</span>
       </button>
+      {markers > 0 && (
+        <span
+          className="recbar-marks"
+          aria-live="polite"
+          aria-label={`${markers} marker${markers === 1 ? "" : "s"}`}
+          title="Markers in this recording"
+        >
+          <Flag size={11} aria-hidden="true" /> {markers}
+        </span>
+      )}
       <span className="recbar-meters">
         <span className="recbar-key">Mic</span>
         <LevelMeter analyser={analysers.mic ?? null} label="Mic level" />

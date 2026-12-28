@@ -13,6 +13,7 @@ import type {
   HfValidation,
   IngestResult,
   LintResult,
+  MeetingNotes,
   MeetingSummary,
   PhonePairing,
   PhoneStatus,
@@ -113,6 +114,20 @@ const api = {
   ): Promise<FinishResult> => ipcRenderer.invoke("rec:finish", id, meta),
   recAbort: (id: string): Promise<KeptFolder | null> =>
     ipcRenderer.invoke("rec:abort", id),
+  /** store what the open recording has typed and flagged so far; null once it
+   *  has ended. The answer names the stills that are on disk */
+  recNotes: (id: string, doc: MeetingNotes): Promise<MeetingNotes | null> =>
+    ipcRenderer.invoke("rec:notes", id, doc),
+  /** store one marker's still (a JPEG); resolves with its file name, or null
+   *  when it was refused or the recording has ended */
+  recStill: (
+    id: string,
+    markerId: number,
+    jpeg: ArrayBuffer,
+  ): Promise<string | null> =>
+    ipcRenderer.invoke("rec:still", id, markerId, jpeg),
+  getNotes: (id: string): Promise<MeetingNotes> =>
+    ipcRenderer.invoke("notes:get", id),
   /** tell the tray whether the call audio has gone silent mid-recording */
   recCallSilent: (silent: boolean): Promise<void> =>
     ipcRenderer.invoke("rec:callSilent", silent),
@@ -146,6 +161,13 @@ const api = {
     const fn = (_e: unknown, cmd: "start" | "stop" | "toggle") => cb(cmd);
     ipcRenderer.on("tray:command", fn);
     return () => ipcRenderer.removeListener("tray:command", fn);
+  },
+
+  /** ⌘M was pressed while a recording is open */
+  onMarkerKey: (cb: () => void): (() => void) => {
+    const fn = () => cb();
+    ipcRenderer.on("rec:markerKey", fn);
+    return () => ipcRenderer.removeListener("rec:markerKey", fn);
   },
 
   /** the audio files the person picks in the system dialog; [] when cancelled */
@@ -199,7 +221,7 @@ const api = {
     done: boolean,
   ): Promise<MeetingSummary | null> =>
     ipcRenderer.invoke("summary:actionDone", id, index, text, done),
-  /** one question about one meeting, answered from its transcript */
+  /** one question about one meeting, answered from its transcript, notes and markers */
   askMeeting: (id: string, question: string): Promise<AskResult> =>
     ipcRenderer.invoke("ask:question", id, question),
 

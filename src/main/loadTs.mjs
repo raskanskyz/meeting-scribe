@@ -6,8 +6,9 @@ import ts from "typescript";
 const require = createRequire(import.meta.url);
 
 /** Run a main-process .ts file as CommonJS with `mocks` standing in for its
- *  imports (node: modules stay real), so tests execute the product code itself
- *  without Electron. Imports not in `mocks` read as an empty module. */
+ *  imports (a node: module stays real unless `mocks` names it), so tests
+ *  execute the product code itself without Electron. Other imports not in
+ *  `mocks` read as an empty module. */
 export function loadTs(file, mocks, globals = {}) {
   const source = fs.readFileSync(new URL(file, import.meta.url), "utf8");
   const js = ts.transpileModule(source, {
@@ -17,7 +18,7 @@ export function loadTs(file, mocks, globals = {}) {
   vm.runInNewContext(js, {
     module, exports: module.exports, Buffer, console, setInterval, clearInterval, setTimeout, clearTimeout,
     ...globals,
-    require: (id) => (id.startsWith("node:") ? require(id) : mocks[id] ?? {}),
+    require: (id) => mocks[id] ?? (id.startsWith("node:") ? require(id) : {}),
   });
   return module.exports;
 }

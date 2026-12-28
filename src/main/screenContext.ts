@@ -6,7 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import type { Settings } from '../shared/types'
+import type { MeetingNotes, Settings } from '../shared/types'
+import { pickImages, screenSharing, type MarkerStill, type MeetingImages } from './notesPrompt'
 import { ocrSidecar } from './sidecar'
 import type { ScreenFrame } from './screenPrompt'
 
@@ -101,6 +102,39 @@ async function extractFrames(webm: string): Promise<RawFrame[]> {
   }
 }
 
+// Folders of pictures taken out of a recording for an AI call, by recording
+// folder. Deleting the meeting removes them at once, not when the call ends.
+const copies = new Map<string, Set<string>>()
+
+/** a new temp folder for pictures of `recDir`, and the call that removes it */
+async function copyDir(
+  recDir: string,
+  prefix: string
+): Promise<{ dir: string; cleanup: () => Promise<void> }> {
+  const dir = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), prefix)))
+  const key = path.resolve(recDir)
+  const mine = copies.get(key) ?? new Set()
+  copies.set(key, mine.add(dir))
+  return {
+    dir,
+    cleanup: async () => {
+      mine.delete(dir)
+      if (!mine.size && copies.get(key) === mine) copies.delete(key)
+      await fsp.rm(dir, { recursive: true, force: true })
+    }
+  }
+}
+
+/**
+ * Removes every copy of this recording's pictures that is out for an AI call.
+ * Call it once the recording's folder is gone: a copy still being made then
+ * finds nothing left to copy.
+ */
+export async function removeImageCopies(recDir: string): Promise<void> {
+  const mine = copies.get(path.resolve(recDir))
+  await Promise.all([...(mine ?? [])].map((d) => fsp.rm(d, { recursive: true, force: true })))
+}
+
 async function ocr(files: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>()
   try {
@@ -124,10 +158,10 @@ export async function collectScreenContext(
   if (!s.screenContext || s.offlineMode) return null
   const webm = path.join(recDir, 'screen.webm')
   if (!fs.existsSync(webm)) return null
-  let dir: string | undefined
+  let copy: Awaited<ReturnType<typeof copyDir>> | undefined
   try {
-    dir = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), 'meeting-scribe-screen-')))
-    const d = dir
+    copy = await copyDir(recDir, 'meeting-scribe-screen-')
+    const d = copy.dir
     const raw = await extractFrames(webm)
     if (!raw.length) throw new Error('no frames')
     const files: string[] = []
@@ -140,10 +174,64 @@ export async function collectScreenContext(
     return {
       dir: d,
       frames: raw.map((f, i) => ({ t: f.t, file: files[i], text: text.get(files[i]) ?? '' })),
-      cleanup: () => fsp.rm(d, { recursive: true, force: true })
+      cleanup: copy.cleanup
     }
   } catch {
-    if (dir) await fsp.rm(dir, { recursive: true, force: true }).catch(() => {})
+    await copy?.cleanup().catch(() => {})
+    return null
+  }
+}
+
+/**
+ * The pictures one summary or one question carries: every marker still first,
+ * then the automatic screenshots that fit beside them. `notes` is the copy of
+ * the meeting's notes the caller builds its prompt from, so the prompt and the
+ * pictures name the same markers. Marker stills are copied into a folder of
+ * their own, separate from `screen.dir`, because polish is pointed at that one
+ * and a marker still leaves this Mac only with a summary or a question; with
+ * no marker still to add, `screen.dir` is used as it is. Null when Offline
+ * mode is on, there is nothing to show, or anything goes wrong - the caller
+ * then sends text only.
+ */
+export async function collectMeetingImages(
+  recDir: string,
+  notes: MeetingNotes,
+  s: Settings,
+  screen: ScreenContext | null
+): Promise<(MeetingImages & { cleanup: () => Promise<void> }) | null> {
+  const share = screenSharing(s)
+  if (!share.markerStills) return null
+  const marked = notes.markers.filter((m) => m.still)
+  const picked = pickImages(marked, share.automatic ? (screen?.frames ?? []) : [])
+  if (!picked.markerStills.length)
+    return screen && picked.frames.length
+      ? { dir: screen.dir, markerStills: [], frames: picked.frames, cleanup: async () => {} }
+      : null
+  let copy: Awaited<ReturnType<typeof copyDir>> | undefined
+  try {
+    copy = await copyDir(recDir, 'meeting-scribe-context-')
+    const d = copy.dir
+    const stills: Omit<MarkerStill, 'text'>[] = []
+    for (const m of picked.markerStills) {
+      const file = path.join(d, m.still!)
+      await fsp.copyFile(path.join(recDir, m.still!), file)
+      stills.push({ id: m.id, t: m.t, file })
+    }
+    const frames: ScreenFrame[] = []
+    for (const f of picked.frames) {
+      const file = path.join(d, path.basename(f.file))
+      await fsp.copyFile(f.file, file)
+      frames.push({ ...f, file })
+    }
+    const text = await ocr(stills.map((x) => x.file))
+    return {
+      dir: d,
+      markerStills: stills.map((x) => ({ ...x, text: text.get(x.file) ?? '' })),
+      frames,
+      cleanup: copy.cleanup
+    }
+  } catch {
+    await copy?.cleanup().catch(() => {})
     return null
   }
 }

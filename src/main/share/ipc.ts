@@ -1,6 +1,7 @@
 import { app, ipcMain, shell, type BrowserWindow } from "electron";
 import path from "node:path";
 import type { RecordingMeta, SharingMode, Settings } from "../../shared/types";
+import { removeImageCopies } from "../screenContext";
 import { storeRegistry } from "../store/ipc";
 import { createSharing, type Sharing } from "./sharing";
 
@@ -27,7 +28,12 @@ export function registerShareIpc(
     saveSettings: env.saveSettings,
     libraryStore: async () => (await storeRegistry()?.forRole("library")) ?? null,
     mirrorsDir: path.join(app.getPath("userData"), "library"),
-    trash: (dir) => shell.trashItem(dir),
+    // pictures copied out of the folder for a summary or a question in
+    // progress go with it
+    trash: async (dir) => {
+      await shell.trashItem(dir);
+      await removeImageCopies(dir);
+    },
     appVersion: app.getVersion(),
     changed: () => {
       if (!win.isDestroyed()) win.webContents.send("library:changed");

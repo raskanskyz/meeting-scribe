@@ -7,6 +7,7 @@ import {
   type ScreenCapture,
 } from "../screenCapture";
 import { CallSilenceWatch } from "../../../shared/callSilence";
+import { stillSize } from "../stillSize";
 import type { SystemCaptureMode, TrackName } from "../../../shared/types";
 
 export type RecStatus = "idle" | "starting" | "recording" | "paused" | "saving";
@@ -132,7 +133,14 @@ const stopRecorder = (r: MediaRecorder) =>
   });
 
 export function useRecorder() {
-  const [status, setStatus] = useState<RecStatus>("idle");
+  const [status, setStatusState] = useState<RecStatus>("idle");
+  // The same value, readable in the turn that changes it: a marker reads the
+  // clock from an event handler, before the next render would show a pause.
+  const statusRef = useRef<RecStatus>("idle");
+  const setStatus = useCallback((next: RecStatus) => {
+    statusRef.current = next;
+    setStatusState(next);
+  }, []);
   const [elapsed, setElapsed] = useState(0);
   // the route the in-flight recording is actually using, as decided by main
   const [captureMode, setCaptureMode] = useState<SystemCaptureMode | null>(
@@ -157,6 +165,14 @@ export function useRecorder() {
 
   const tracksRef = useRef<Partial<Record<TrackName, Track>>>({});
   const screenRef = useRef<ScreenCapture | null>(null);
+  // Plays the screen stream off-page so a marker can copy the frame showing
+  // at that moment. A still screen delivers no new frame to wait for, and the
+  // element always holds the last one.
+  const stillViewRef = useRef<HTMLVideoElement | null>(null);
+  const releaseStillView = useCallback(() => {
+    if (stillViewRef.current) stillViewRef.current.srcObject = null;
+    stillViewRef.current = null;
+  }, []);
   const ctxRef = useRef<AudioContext | null>(null);
   const sessionRef = useRef<string | null>(null);
   const startedAtRef = useRef(0);
@@ -231,6 +247,7 @@ export function useRecorder() {
       const abandon = async (e: unknown): Promise<never> => {
         const screen = screenRef.current;
         screenRef.current = null;
+        releaseStillView();
         tracksRef.current = {};
         setAnalysers({});
         const opened = [...Object.values(tracks), ...(screen ? [screen] : [])];
@@ -287,7 +304,7 @@ export function useRecorder() {
       setScreenWarning("");
       if (screenSourceId) {
         try {
-          screenRef.current = await openScreenCapture(
+          const capture = await openScreenCapture(
             screenSourceId,
             Object.values(tracks).map((t) => t!.stream),
             async (data) =>
@@ -297,6 +314,13 @@ export function useRecorder() {
                 "Screen source ended (window closed?) - the rest of this meeting has no video.",
               ),
           );
+          screenRef.current = capture;
+          const view = document.createElement("video");
+          view.muted = true;
+          // the video track alone: the element has no use for the mixed sound
+          view.srcObject = new MediaStream(capture.stream.getVideoTracks());
+          void view.play().catch(() => {});
+          stillViewRef.current = view;
         } catch (e) {
           setScreenWarning(screenFailureWarning(e));
         }
@@ -318,6 +342,7 @@ export function useRecorder() {
           startScreenCapture(screenRef.current, CHUNK_MS);
         } catch (e) {
           screenRef.current = null;
+          releaseStillView();
           setScreenWarning(screenFailureWarning(e));
         }
       }
@@ -326,7 +351,7 @@ export function useRecorder() {
       setElapsed(0);
       setStatus("recording");
     },
-    [settle],
+    [settle, setStatus, releaseStillView],
   );
 
   const pause = useCallback(() => {
@@ -335,7 +360,7 @@ export function useRecorder() {
     if (sr?.state === "recording") sr.pause();
     accumRef.current += (Date.now() - startedAtRef.current) / 1000;
     setStatus("paused");
-  }, []);
+  }, [setStatus]);
 
   const resume = useCallback(() => {
     Object.values(tracksRef.current).forEach((t) => t!.recorder.resume());
@@ -343,6 +368,48 @@ export function useRecorder() {
     if (sr?.state === "paused") sr.resume();
     startedAtRef.current = Date.now();
     setStatus("recording");
+  }, [setStatus]);
+
+  /** the status as of this moment, for an event handler */
+  const phase = useCallback(() => statusRef.current, []);
+
+  /** the open recording's id, or null */
+  const sessionId = useCallback(
+    () => (statusRef.current === "idle" ? null : sessionRef.current),
+    [],
+  );
+
+  /** seconds recorded so far, pauses excluded: the clock a transcript uses */
+  const clock = useCallback(
+    () =>
+      accumRef.current +
+      (statusRef.current === "recording"
+        ? (Date.now() - startedAtRef.current) / 1000
+        : 0),
+    [],
+  );
+
+  /**
+   * The recorded screen as it is now, as a JPEG at most 1280 pixels wide; null
+   * when the screen is not being recorded at this moment (never chosen, its
+   * source ended, or the recording is paused). The frame is copied before this
+   * returns; only the encoding is left to wait for, and the recorders are not
+   * touched.
+   */
+  const grabStill = useCallback(async (): Promise<Blob | null> => {
+    const view = stillViewRef.current;
+    const track = screenRef.current?.stream.getVideoTracks()[0];
+    if (
+      statusRef.current !== "recording" ||
+      !view ||
+      track?.readyState !== "live"
+    )
+      return null;
+    const { width, height } = stillSize(view.videoWidth, view.videoHeight);
+    if (!width) return null;
+    const canvas = new OffscreenCanvas(width, height);
+    canvas.getContext("2d")!.drawImage(view, 0, 0, width, height);
+    return canvas.convertToBlob({ type: "image/jpeg", quality: 0.8 });
   }, []);
 
   /**
@@ -355,6 +422,9 @@ export function useRecorder() {
     async (
       title?: string,
       invitees?: string[],
+      // runs once the tracks are closed, so the recording ends at the click;
+      // main reads the folder as soon as recFinish lands
+      beforeFinish?: () => Promise<void>,
     ): Promise<{ saved: string } | { unsaved: string }> => {
       setStatus("saving");
       const tracks = tracksRef.current;
@@ -383,6 +453,7 @@ export function useRecorder() {
         screenRef.current = null;
         await ctxRef.current?.close().catch(() => {});
 
+        await beforeFinish?.().catch(() => {});
         const done = await api.recFinish(id, {
           title: title?.trim() || `Meeting ${new Date().toLocaleString()}`,
           createdAt: new Date().toISOString(),
@@ -400,6 +471,7 @@ export function useRecorder() {
           unsaved: `Recording stopped, but Meeting Scribe could not confirm it was saved (${e instanceof Error ? e.message : e}). Check the recordings folder for ${id}.`,
         };
       } finally {
+        releaseStillView();
         ctxRef.current = null;
         tracksRef.current = {};
         sessionRef.current = null;
@@ -410,7 +482,7 @@ export function useRecorder() {
         setStatus("idle");
       }
     },
-    [status, settle],
+    [status, settle, setStatus, releaseStillView],
   );
 
   /**
@@ -445,6 +517,7 @@ export function useRecorder() {
     } catch (e) {
       return `Recording discarded, but Meeting Scribe could not confirm its audio was deleted (${e instanceof Error ? e.message : e}). Check the recordings folder for ${id}.`;
     } finally {
+      releaseStillView();
       ctxRef.current = null;
       tracksRef.current = {};
       sessionRef.current = null;
@@ -454,7 +527,7 @@ export function useRecorder() {
       settle(null);
       setStatus("idle");
     }
-  }, [settle]);
+  }, [settle, setStatus, releaseStillView]);
 
   return {
     status,
@@ -470,5 +543,9 @@ export function useRecorder() {
     resume,
     stop,
     discard,
+    phase,
+    sessionId,
+    clock,
+    grabStill,
   };
 }

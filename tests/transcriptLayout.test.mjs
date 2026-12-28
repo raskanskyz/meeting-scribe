@@ -45,6 +45,11 @@ const replies = {
   "recordings:list": [recording],
   "recordings:folder": null,
   "summary:get": null,
+  // one moment flagged while this meeting was recorded, as notes.json holds it
+  "notes:get": {
+    notes: "",
+    markers: [{ id: 1, t: segments[3].start, note: "Casing options" }],
+  },
   "speakers:get": [],
   "share:state": { mode: "local", canShare: false, reason: "No shared library configured." },
   "transcript:segments": segments,
@@ -110,6 +115,36 @@ async function checkTranscript(width, height, transcribeDuringCall) {
         `${width}px: timestamp ${row.label} has no gap before the English transcript text`);
     }
     console.log(`${width}px: ${rows.length} transcript rows have separate bands and readable timestamps`);
+
+    // From the review of notes and markers while recording: this meeting has
+    // no audio to play (no tracks), so a marker's time between the lines is
+    // shown without a control that offers to play from it.
+    const markerTimes = await win.webContents.executeJavaScript(`(async () => {
+      const selector = 'section[aria-label="Transcript"] .seg.mark .seg-who';
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          observer.disconnect();
+          reject(new Error('The marker did not appear between the transcript rows'));
+        }, 5000);
+        const ready = () => {
+          if (!document.querySelector(selector)) return;
+          clearTimeout(timer);
+          observer.disconnect();
+          resolve();
+        };
+        const observer = new MutationObserver(ready);
+        observer.observe(document.body, { childList: true, subtree: true });
+        ready();
+      });
+      return [...document.querySelectorAll(selector)].map((time) => ({
+        label: time.querySelector('time').textContent,
+        disabled: time.disabled,
+        title: time.title,
+      }));
+    })()`);
+    // the marker sits at this meeting's fourth row, 81 seconds in
+    assert.deepEqual(markerTimes, [{ label: "01:21", disabled: true, title: "" }]);
+    console.log(`${width}px: the marker's time offers no playback without audio`);
 
     return await win.webContents.executeJavaScript(`new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

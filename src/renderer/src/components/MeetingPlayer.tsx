@@ -1,7 +1,7 @@
 import { useRef, useState, type MutableRefObject } from "react";
 import { Pause, Play } from "lucide-react";
 import { fmtTs } from "../fmt";
-import type { TrackName } from "../../../shared/types";
+import type { Marker, TrackName } from "../../../shared/types";
 
 export interface PlayerHandle {
   /** jump to a position (seconds) and start playing */
@@ -25,6 +25,8 @@ interface Props {
   durationSec: number;
   /** who spoke when; empty until speakers are known */
   ribbon: RibbonSpan[];
+  /** the moments flagged while recording, marked above the ribbon */
+  markers: Marker[];
   onTime?: (sec: number) => void;
   handleRef?: MutableRefObject<PlayerHandle | null>;
   /** a video element that mirrors playback, muted - the audio stems lead */
@@ -43,6 +45,7 @@ export default function MeetingPlayer({
   tracks,
   durationSec,
   ribbon,
+  markers,
   onTime,
   handleRef,
   follower,
@@ -132,32 +135,47 @@ export default function MeetingPlayer({
         )}
       </button>
       <span className="player-time">{fmtTs(time)}</span>
-      <div className="ribbon">
-        {ribbon.length === 0 ? (
-          <i className="ribbon-all" />
-        ) : (
-          ribbon.map((s, i) => (
-            <i
-              key={i}
-              style={{
-                left: pct(s.start),
-                width: `max(1px, ${((s.end - s.start) / total) * 100}%)`,
-                background: s.color,
-              }}
-            />
-          ))
-        )}
-        <span className="ribbon-head" style={{ left: pct(time) }} />
-        {/* the slider is the control; the ribbon under it is its track */}
-        <input
-          type="range"
-          aria-label="Position in the meeting"
-          min={0}
-          max={total}
-          step={0.1}
-          value={Math.min(time, durationSec)}
-          onChange={(e) => moveTo(Number(e.target.value))}
-        />
+      <div className="ribbon-wrap">
+        {/* A pointer's shortcut only: the keyboard reaches each marker through
+          its row in the transcript, so these add no stops to the player. */}
+        {markers.map((m) => (
+          <button
+            key={m.id}
+            className="ribbon-mark"
+            tabIndex={-1}
+            aria-hidden="true"
+            title={`Marker at ${fmtTs(m.t)}${m.note ? `: ${m.note}` : ""}`}
+            style={{ left: pct(m.t) }}
+            onClick={() => seekTo(m.t)}
+          />
+        ))}
+        <div className="ribbon">
+          {ribbon.length === 0 ? (
+            <i className="ribbon-all" />
+          ) : (
+            ribbon.map((s, i) => (
+              <i
+                key={i}
+                style={{
+                  left: pct(s.start),
+                  width: `max(1px, ${((s.end - s.start) / total) * 100}%)`,
+                  background: s.color,
+                }}
+              />
+            ))
+          )}
+          <span className="ribbon-head" style={{ left: pct(time) }} />
+          {/* the slider is the control; the ribbon under it is its track */}
+          <input
+            type="range"
+            aria-label="Position in the meeting"
+            min={0}
+            max={total}
+            step={0.1}
+            value={Math.min(time, durationSec)}
+            onChange={(e) => moveTo(Number(e.target.value))}
+          />
+        </div>
       </div>
       <span className="player-time">{fmtTs(durationSec)}</span>
       {tracks.map((t) => (

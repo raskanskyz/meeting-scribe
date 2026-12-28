@@ -2,7 +2,9 @@
 // sends the question and that one meeting's transcript to the AI tool chosen in
 // settings, Claude Code or Codex. The answer links to the transcript moment it
 // cites. ... In Offline mode the field is disabled and says why, and nothing is
-// sent."
+// sent." And from the request for notes and markers while recording: a
+// question receives the same notes, markers and marker stills as the summary,
+// and in Offline mode nothing is sent.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ASK_MAX_QUESTION_CHARS } from "../shared/types.ts";
@@ -32,7 +34,43 @@ const LINES = [
 /** what the prompt shows as the transcript: everything between its heading and the question */
 const transcriptOf = (prompt) => prompt.split("what was said:\n")[1].split("\n\nQuestion: ")[0];
 
-/** an AI tool that records how it was started and replies with `reply` */
+// what was typed and flagged while recording, as notes.json holds it, and the
+// one still as it is copied for the tool, with the text OCR read from it
+const NOTES = {
+  notes: "Ask Jordan who holds the signing certificate.",
+  markers: [
+    { id: 1, t: 12.4, note: "Signing failure", still: "marker-01.jpg" },
+    { id: 2, t: 44, note: "New ship date" },
+  ],
+};
+const STILL_FILE = "/private/var/folders/q4/T/meeting-scribe-context-x7Kq2B/marker-01.jpg";
+const IMAGES = {
+  dir: "/private/var/folders/q4/T/meeting-scribe-context-x7Kq2B",
+  markerStills: [
+    { id: 1, t: 12.4, file: STILL_FILE, text: "notarytool submit\nError: HTTP status code: 401. Unable to authenticate." },
+  ],
+  frames: [],
+};
+const STILL_LINE =
+  "Marker 1 - at [00:00:12] - note: Signing failure - still of the screen at that moment: image file: " +
+  `${STILL_FILE}\nText recognized on the still (OCR):\n<<<\nnotarytool submit\nError: HTTP status code: 401. Unable to authenticate.\n>>>`;
+
+/** this meeting with its notes, markers and still, counting how often the still's copy is removed */
+function marked() {
+  const copy = { removed: 0 };
+  const meeting = {
+    ...MEETING,
+    notes: NOTES,
+    images: IMAGES,
+    release: async () => void copy.removed++,
+  };
+  return { copy, meeting };
+}
+
+/**
+ * An AI tool that records how it was started and replies with `reply`, or with
+ * what `reply` makes of the options it was started with.
+ */
 function tool(reply) {
   const calls = [];
   return {
@@ -40,10 +78,13 @@ function tool(reply) {
     llm: {
       provider: {
         name: "Claude Code",
+        supportsImages: true,
+        imageHint: "View each image with the Read tool.",
         run: async (bin, prompt, opts) => {
           calls.push({ bin, prompt, opts });
-          if (reply instanceof Error) throw reply;
-          return reply;
+          const r = typeof reply === "function" ? reply(opts) : reply;
+          if (r instanceof Error) throw r;
+          return r;
         },
       },
       bin: "/Users/dana/.local/bin/claude",
@@ -196,4 +237,96 @@ test("a tool that fails or answers nothing comes back as an error to show", asyn
   assert.deepEqual(await answerQuestion("When do we ship?", online(tool("  \n"))), {
     error: "Claude Code returned an empty answer",
   });
+});
+
+test("a question carries the meeting's notes and markers, and each still with the text read from it", async () => {
+  const t = tool("The signing step failed twice last night [L2]. Your still at that marker shows a 401 from notarytool.");
+  const { copy, meeting } = marked();
+  const res = await answerQuestion("What failed where I marked the signing step?", online(t, { meeting: async () => meeting }));
+  assert.equal(t.calls.length, 1);
+  assert.deepEqual(t.calls[0].opts, {
+    model: "sonnet",
+    timeoutMs: 180_000,
+    images: { dir: IMAGES.dir, files: [STILL_FILE] },
+  });
+  const { prompt } = t.calls[0];
+  assert.ok(prompt.includes("\n<<<\nAsk Jordan who holds the signing certificate.\n>>>\n"));
+  assert.ok(prompt.includes(`${STILL_LINE}\n\nMarker 2 - at [00:00:44] - note: New ship date\n`));
+  assert.equal(transcriptOf(prompt), LINES.join("\n"));
+  assert.ok(prompt.endsWith("\n\nQuestion: What failed where I marked the signing step?"));
+  assert.deepEqual(res.answer.parts, [
+    { text: "The signing step failed twice last night", cites: [{ seg: 2, start: 10.5 }] },
+    { text: ". Your still at that marker shows a 401 from notarytool.", cites: [] },
+  ]);
+  assert.equal(copy.removed, 1);
+});
+
+// Intent, from the review of the same request: a line number in an answer is a
+// link to what was said, so a statement that rests only on a note, a marker or
+// a still is not to carry one.
+test("with notes and markers, the tool is told to cite lines only for what the transcript supports", async () => {
+  const citing = (prompt) => prompt.split("\n").filter((l) => l.startsWith("- After each statement"));
+  const t = tool("The signing step failed twice last night [L2].");
+  const { meeting } = marked();
+  await answerQuestion("What failed where I marked the signing step?", online(t, { meeting: async () => meeting }));
+  assert.deepEqual(citing(t.calls[0].prompt), [
+    "- After each statement the transcript supports, put the number of the transcript line that supports it in square brackets, like [L12], or [L12, L15] for more than one. Cite only lines that appear below, at most three for one statement. A statement that rests only on a note, a marker or a still takes no line number: never put one after it.",
+  ]);
+  // a meeting without notes or markers: every statement comes from the transcript
+  assert.deepEqual(citing(buildAskPrompt(MEETING, "When do we ship?").prompt), [
+    "- After each statement, put the number of the transcript line that supports it in square brackets, like [L12], or [L12, L15] for more than one. Cite only lines that appear below, at most three for one statement.",
+  ]);
+});
+
+test("a tool that fails with the stills is asked once more in words only", async () => {
+  const t = tool((opts) => (opts.images ? new Error("Could not process image") : "It failed twice last night [L2]."));
+  const { copy, meeting } = marked();
+  const res = await answerQuestion("What failed where I marked the signing step?", online(t, { meeting: async () => meeting }));
+  assert.equal(t.calls.length, 2);
+  assert.deepEqual(t.calls[1].opts, { model: "sonnet", timeoutMs: 180_000 });
+  const { prompt } = t.calls[1];
+  assert.ok(prompt.includes("Ask Jordan who holds the signing certificate."));
+  assert.ok(prompt.includes("Marker 1 - at [00:00:12] - note: Signing failure\n\nMarker 2 - at [00:00:44] - note: New ship date\n"));
+  assert.ok(!prompt.includes("marker-01.jpg"));
+  assert.ok(!prompt.includes("notarytool"));
+  assert.deepEqual(res.answer.parts, [
+    { text: "It failed twice last night", cites: [{ seg: 2, start: 10.5 }] },
+    { text: ".", cites: [] },
+  ]);
+  assert.equal(copy.removed, 1);
+});
+
+test("Offline mode switched on while the stills are copied starts nothing and removes the copy", async () => {
+  const t = tool("It failed twice last night [L2].");
+  const { copy, meeting } = marked();
+  let offline = false;
+  const res = await answerQuestion(
+    "What failed where I marked the signing step?",
+    online(t, {
+      offline: () => offline,
+      meeting: async () => {
+        offline = true;
+        return meeting;
+      },
+    }),
+  );
+  assert.deepEqual(res, { error: "Offline mode is on - a question is not sent to any AI tool." });
+  assert.equal(t.calls.length, 0);
+  assert.equal(copy.removed, 1);
+});
+
+test("Offline mode switched on during a failed try with the stills does not start the tool again", async () => {
+  let offline = false;
+  const t = tool(() => {
+    offline = true;
+    return new Error("Could not process image");
+  });
+  const { copy, meeting } = marked();
+  const res = await answerQuestion(
+    "What failed where I marked the signing step?",
+    online(t, { offline: () => offline, meeting: async () => meeting }),
+  );
+  assert.deepEqual(res, { error: "Offline mode is on - a question is not sent to any AI tool." });
+  assert.equal(t.calls.length, 1);
+  assert.equal(copy.removed, 1);
 });

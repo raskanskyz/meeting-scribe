@@ -14,6 +14,8 @@ import {
   type TranscribeProgress,
 } from "../../shared/types";
 import { useRecorder } from "./hooks/useRecorder";
+import { useRecordingNotes } from "./hooks/useRecordingNotes";
+import type { LastSave } from "./lastSave";
 import RecordView from "./views/RecordView";
 import MeetingView from "./views/MeetingView";
 import SettingsSheet, { type SettingsGroup } from "./views/SettingsSheet";
@@ -61,6 +63,7 @@ export default function App() {
   // recorder + device selection live here (not in RecordView) so recording
   // keeps working while a meeting is open and can be driven from the tray menu
   const recorder = useRecorder();
+  const recNotes = useRecordingNotes(recorder);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [micId, setMicId] = useState("");
   const [systemId, setSystemId] = useState("");
@@ -146,6 +149,12 @@ export default function App() {
     Record<string, AiNotice | undefined>
   >({});
   const activeAi = useRef<Set<string>>(new Set());
+  // recordings that ended before their last notes save was confirmed
+  // (`stored` false) or while that save or stills were not done (`landing`,
+  // how many of them are still on their way)
+  const [notesAtStop, setNotesAtStop] = useState<
+    Record<string, { stored: boolean; landing: number } | undefined>
+  >({});
 
   // the question asked of each meeting and its answer live here for the same
   // reason, and only here: never written to disk, they last until the app
@@ -479,7 +488,13 @@ export default function App() {
 
   const stopRecording = useCallback(async () => {
     if (recorder.status !== "recording" && recorder.status !== "paused") return;
-    const done = await recorder.stop(title, invitees);
+    // not stored from the moment the last save starts, so one that never
+    // answers counts as not stored
+    let last: LastSave = { stored: true, late: [] };
+    const done = await recorder.stop(title, invitees, async () => {
+      last = { stored: false, late: [] };
+      last = await recNotes.flush();
+    });
     setTitle("");
     setInvitees([]);
     if ("unsaved" in done) {
@@ -490,6 +505,25 @@ export default function App() {
       return;
     }
     const id = done.saved;
+    // the audio is saved either way; the meeting page says the notes may not
+    // be, and reads them again each time something still on its way has landed
+    const { stored, late } = last;
+    if (!stored || late.length)
+      setNotesAtStop((was) => ({
+        ...was,
+        [id]: { stored, landing: late.length },
+      }));
+    for (const write of late)
+      void write.then((storedNow) =>
+        setNotesAtStop((was) => {
+          const at = was[id];
+          if (!at) return was;
+          return {
+            ...was,
+            [id]: { stored: at.stored || storedNow, landing: at.landing - 1 },
+          };
+        }),
+      );
     // main starts transcribing the moment a recording is saved, but its first
     // progress event waits for the transcriber to launch; without this the
     // page would offer Transcribe for a job that is already running
@@ -497,7 +531,7 @@ export default function App() {
     await refreshRecs();
     setOpenId(id);
     setPage("meeting");
-  }, [recorder, title, invitees, refreshRecs, noteProgress]);
+  }, [recorder, recNotes.flush, title, invitees, refreshRecs, noteProgress]);
 
   const discardRecording = useCallback(async () => {
     if (recorder.status !== "recording" && recorder.status !== "paused") return;
@@ -530,6 +564,7 @@ export default function App() {
   stopRef.current = stopRecording;
   const statusRef = useRef(recorder.status);
   statusRef.current = recorder.status;
+  const addMarker = recNotes.addMarker;
 
   // device list refreshes live (BlackHole install, headphones) - devicechange
   // only adjusts selections while idle so a running recording's UI stays honest
@@ -770,6 +805,15 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [onboarded, importFiles]);
 
+  // ⌘M while recording: main takes the key and sends it on
+  useEffect(
+    () =>
+      api.onMarkerKey(() => {
+        if (!modalOpen()) addMarker();
+      }),
+    [addMarker],
+  );
+
   const mergeMeta = useCallback((meta: RecordingMeta) => {
     setRecs(
       (list) =>
@@ -828,6 +872,7 @@ export default function App() {
         <RecordBar
           recorder={recorder}
           title={title}
+          markers={recNotes.markers.length}
           onOpen={() => setPage("recording")}
           onStop={stopRecording}
           onDiscard={discardRecording}
@@ -907,6 +952,7 @@ export default function App() {
             settings={settings}
             onChange={setSettings}
             recorder={recorder}
+            notes={recNotes}
             devices={devices}
             micId={micId}
             systemId={systemId}
@@ -939,6 +985,8 @@ export default function App() {
             rec={openRec}
             job={aiJobs[openRec.id]}
             notice={aiNotices[openRec.id]}
+            notesUnsaved={notesAtStop[openRec.id]?.stored === false}
+            notesLanding={notesAtStop[openRec.id]?.landing ?? 0}
             progress={txProgress[openRec.id]}
             run={txRuns[openRec.id]}
             plan={plan}

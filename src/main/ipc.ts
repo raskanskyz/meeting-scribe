@@ -45,7 +45,20 @@ import { readSummary, saveSummary, setActionDone } from "./actionItems";
 import { searchTranscripts } from "./searchIndex";
 import { isSharingMode, registerShareIpc } from "./share/ipc";
 import { rosterTracks } from "./standInIndex";
-import { collectScreenContext, type ScreenContext } from "./screenContext";
+import {
+  collectMeetingImages,
+  collectScreenContext,
+  removeImageCopies,
+  type ScreenContext,
+} from "./screenContext";
+import {
+  notesSettled,
+  readNotes,
+  saveStill,
+  stillsInProgress,
+  stillsSettled,
+  writeNotes,
+} from "./notes";
 import {
   buildTranscriptMd,
   type SpeakerRecord,
@@ -68,6 +81,7 @@ import type {
   FileTrack,
   IngestResult,
   LintResult,
+  MeetingNotes,
   MeetingSummary,
   ProviderTestResult,
   RecordingMeta,
@@ -168,11 +182,20 @@ function roomMicArgs(recDir: string): string[] {
 
 const OFFLINE_ON =
   "Offline mode is on (Settings) - AI polish and summaries are disabled.";
+// true whether the job had started the AI tool once already or not at all
+const MEETING_GONE =
+  "This meeting is no longer on this Mac, so work on it stopped and nothing more was sent to the AI tool.";
 
-/** the selected AI provider ready to run, or why it can't be (offline mode is
- *  checked by the callers first, so it gates every provider the same way) */
+/** the selected AI provider ready to run, or why it can't be. The callers
+ *  check offline mode first, and every start checks it again: a job gathers
+ *  pictures for a while and may try twice, and the switch can be turned on in
+ *  between. So it gates every provider and every start the same way.
+ *  `folders` are the meeting folders the job reads; a start is refused once
+ *  one of them is gone, so a meeting deleted, or moved off this Mac, while its
+ *  job was preparing or between two tries sends nothing more. */
 async function activeLlm(
   s: Settings,
+  folders: () => string[] = () => [],
 ): Promise<{ llm: Llm } | { error: string }> {
   const { provider, override, model } = selected(s);
   const bin = await detect(provider, override);
@@ -180,7 +203,35 @@ async function activeLlm(
     return {
       error: `${provider.name} CLI not found. Install it and sign in (${provider.installUrl.replace(/^https?:\/\//, "")}), or set its path in Settings.`,
     };
-  return { llm: { provider, bin, model } };
+  const guarded: Llm["provider"] = {
+    ...provider,
+    run: async (...start) => {
+      if (loadSettings().offlineMode) throw new Error(OFFLINE_ON);
+      if (!folders().every((dir) => fs.existsSync(dir)))
+        throw new Error(MEETING_GONE);
+      return provider.run(...start);
+    },
+  };
+  return { llm: { provider: guarded, bin, model } };
+}
+
+// how long Discard waits for notes and stills still being written before it
+// removes the folder anyway
+const DISCARD_WAIT_MS = 2000;
+// how long a summary waits for marker stills still being written before it is
+// made without them
+const SUMMARY_STILL_WAIT_MS = 5000;
+
+/** resolves when `job` ends or `ms` have passed, whichever is first */
+function settledWithin(job: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    job.then(done, done);
+  });
 }
 
 /** run `fn` with screen context: the caller's, or (when none was passed) one
@@ -205,7 +256,7 @@ async function lintAndSave(
 ): Promise<LintResult> {
   const s = loadSettings();
   if (s.offlineMode) return { error: OFFLINE_ON };
-  const active = await activeLlm(s);
+  const active = await activeLlm(s, () => [dir]);
   if ("error" in active) return active;
   const metaPath = path.join(dir, "meta.json");
   const meta = await readJson<RecordingMeta>(metaPath);
@@ -250,7 +301,7 @@ async function summarizeAndSave(
 ): Promise<SummaryResult> {
   const s = loadSettings();
   if (s.offlineMode) return { error: OFFLINE_ON };
-  const active = await activeLlm(s);
+  const active = await activeLlm(s, () => [dir]);
   if ("error" in active) return active;
   const meta = await readJson<RecordingMeta>(path.join(dir, "meta.json"));
   const segs = await readJson<TranscriptSegment[]>(
@@ -259,16 +310,37 @@ async function summarizeAndSave(
   if (!meta || !segs?.length)
     return { error: "Transcribe this recording first." };
   try {
-    const summary = await withScreen(dir, screen, (sc) =>
-      generateSummary(active.llm, {
-        title: meta.title,
-        createdAt: meta.createdAt,
-        speakers: meta.speakers ?? [],
-        segments: segs,
-        screen: sc,
-      }),
-    );
-    return { summary: await saveSummary(dir, summary) };
+    await settledWithin(stillsSettled(dir), SUMMARY_STILL_WAIT_MS);
+    // Listed before the notes are read: a still that lands in between is in
+    // the notes then, and is not counted as missed.
+    const unsaved = stillsInProgress(dir);
+    const notes = await readNotes(dir);
+    const stillsMissed = notes.markers.filter(
+      (m) => !m.still && unsaved.includes(m.id),
+    ).length;
+    const summary = await withScreen(dir, screen, async (sc) => {
+      // read now, not at the start: Offline mode may have been switched on
+      // while the automatic screenshots were being extracted
+      const images = await collectMeetingImages(dir, notes, loadSettings(), sc);
+      try {
+        return await generateSummary(active.llm, {
+          title: meta.title,
+          createdAt: meta.createdAt,
+          speakers: meta.speakers ?? [],
+          segments: segs,
+          notes,
+          images,
+        });
+      } finally {
+        await images?.cleanup().catch(() => {});
+      }
+    });
+    return {
+      summary: await saveSummary(
+        dir,
+        stillsMissed ? { ...summary, stillsMissed } : summary,
+      ),
+    };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
@@ -362,6 +434,13 @@ async function closeStreams(id: string): Promise<void> {
   }
 }
 
+/**
+ * Recordings still being made. Notes and stills are written only into these:
+ * the ids are main's own, so a window cannot aim a write at another folder,
+ * and a write arriving after its recording ended is dropped.
+ */
+const openSessions = new Set<string>();
+
 let restoreOutput: (() => Promise<void>) | null = null;
 
 export async function restoreOutputDevice(): Promise<void> {
@@ -427,6 +506,18 @@ export function registerIpc(win: BrowserWindow): void {
     log: (message) => console.warn(message),
   });
   app.on("before-quit", () => void live.stop());
+
+  // ⌘M flags a moment while a recording is open. The key is taken here,
+  // before the page and the menus see it: preventing it at this point is what
+  // keeps Window > Minimize from running too. With nothing recording it is
+  // left to that menu.
+  win.webContents.on("before-input-event", (event, input) => {
+    if (!recNow || input.type !== "keyDown") return;
+    if (!input.meta || input.control || input.alt || input.shift) return;
+    if (input.key.toLowerCase() !== "m") return;
+    event.preventDefault();
+    if (!input.isAutoRepeat) win.webContents.send("rec:markerKey");
+  });
 
   // best-effort AI polish + summary after batch transcription; a provider
   // failure must never fail the transcription itself
@@ -946,6 +1037,7 @@ export function registerIpc(win: BrowserWindow): void {
     const id = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
     closedSessions.delete(id);
     await fsp.mkdir(path.join(s.recordingsDir, id), { recursive: true });
+    openSessions.add(id);
 
     const model = modelFor(s, s.language);
     // a transcriber left from a call whose window crashed would make start() a no-op
@@ -977,7 +1069,41 @@ export function registerIpc(win: BrowserWindow): void {
       markRecording(false);
       await restoreOutputDevice();
       await closeStreams(id);
-      return removeSessionFolder(loadSettings().recordingsDir, id);
+      const base = loadSettings().recordingsDir;
+      const dir = path.join(base, id);
+      // a note or still being written now would be put back into the removed
+      // folder; one a stuck disk is holding is not waited for beyond the limit
+      openSessions.delete(id);
+      await settledWithin(
+        Promise.all([notesSettled(dir), stillsSettled(dir)]),
+        DISCARD_WAIT_MS,
+      );
+      return removeSessionFolder(base, id);
+    },
+  );
+
+  ipcMain.handle(
+    "rec:notes",
+    async (_e, id: string, doc: unknown): Promise<MeetingNotes | null> => {
+      if (!openSessions.has(id)) return null;
+      return writeNotes(path.join(loadSettings().recordingsDir, id), doc);
+    },
+  );
+
+  ipcMain.handle(
+    "rec:still",
+    async (
+      _e,
+      id: string,
+      markerId: number,
+      jpeg: ArrayBuffer,
+    ): Promise<string | null> => {
+      if (!openSessions.has(id)) return null;
+      return saveStill(
+        path.join(loadSettings().recordingsDir, id),
+        markerId,
+        new Uint8Array(jpeg),
+      );
     },
   );
 
@@ -1023,6 +1149,11 @@ export function registerIpc(win: BrowserWindow): void {
         ...(initial === "local" ? {} : { shareIntent: initial }),
       };
       const recDir = path.join(loadSettings().recordingsDir, id);
+      // No note or still is accepted from here on, and none still being
+      // written is waited for: the recording page gave its last save and its
+      // stills their one deadline before it asked to finish. A write that
+      // lands later joins the meeting then.
+      openSessions.delete(id);
       try {
         await closeStreams(id);
         await fsp.writeFile(
@@ -1103,6 +1234,8 @@ export function registerIpc(win: BrowserWindow): void {
     } catch {
       await fsp.rm(dir, { recursive: true, force: true });
     }
+    // its pictures copied out for a summary or a question in progress go too
+    await removeImageCopies(dir);
   });
 
   ipcMain.handle("recordings:reveal", async (_e, id: string) => {
@@ -1369,6 +1502,11 @@ export function registerIpc(win: BrowserWindow): void {
     },
   );
 
+  ipcMain.handle("notes:get", (_e, id: string): Promise<MeetingNotes> => {
+    const dir = recordingFolder(loadSettings().recordingsDir, id);
+    return dir ? readNotes(dir) : Promise.resolve({ notes: "", markers: [] });
+  });
+
   ipcMain.handle(
     "summary:get",
     (_e, id: string): Promise<MeetingSummary | null> => readSummary(dirOf(id)),
@@ -1405,26 +1543,41 @@ export function registerIpc(win: BrowserWindow): void {
 
   ipcMain.handle(
     "ask:question",
-    (_e, id: string, question: string): Promise<AskResult> =>
-      answerQuestion(question, {
+    (_e, id: string, question: string): Promise<AskResult> => {
+      // the folders this question reads, known once the meeting is read
+      const read: string[] = [];
+      return answerQuestion(question, {
         offline: () => loadSettings().offlineMode,
-        llm: () => activeLlm(loadSettings()),
+        llm: () => activeLlm(loadSettings(), () => read),
         meeting: async () => {
           const dir = typeof id === "string" ? share.dirFor(id) : null;
           if (!dir) return null;
+          read.push(dir);
           const [meta, segments] = await Promise.all([
             readJson<RecordingMeta>(path.join(dir, "meta.json")),
             readJson<TranscriptSegment[]>(path.join(dir, "transcript.json")),
           ]);
           if (!meta || !Array.isArray(segments) || !segments.length) return null;
+          // notes and stills are kept only with this Mac's own recordings
+          const own = recordingFolder(loadSettings().recordingsDir, id);
+          if (own) read.push(own);
+          const notes = own ? await readNotes(own) : null;
+          const images =
+            own && notes
+              ? await collectMeetingImages(own, notes, loadSettings(), null)
+              : null;
           return {
             title: meta.title,
             createdAt: meta.createdAt,
             speakers: meta.speakers ?? [],
             segments,
+            notes,
+            images,
+            release: async () => images?.cleanup(),
           };
         },
-      }),
+      });
+    },
   );
 
   ipcMain.handle("transcribe:start", (_e, id: string, language?: string) => {

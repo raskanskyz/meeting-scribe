@@ -539,29 +539,34 @@ export default function SetupWizard({ settings, onChange }: Props) {
             <h2>Let the AI see the screen</h2>
             <p className="hint">
               Optional, and off unless you turn it on. When a meeting has a screen recording, polish
-              and summaries can also use up to 10 screenshots taken when the screen changed, plus the
-              text read from them on this Mac. That helps with names, terms and what was being
-              shown.
+              and summaries can also use up to 10 screenshots taken automatically when the screen
+              changed, plus the text read from them on this Mac. That helps with names, terms and
+              what was being shown.
             </p>
             <p className="hint">
               If you turn it on, those screenshots and the recognized text are sent to your chosen AI
               tool, along with the transcript. A shared screen can show other people&apos;s
-              information - chats, documents, emails - and that is sent too. Nothing is sent when
-              there is no screen recording or when Fully offline is on.
+              information - chats, documents, emails - and that is sent too. No automatic
+              screenshot is sent when there is no screen recording or when Fully offline is on.
+            </p>
+            <p className="hint">
+              Separately, a still you save yourself with Add marker while recording goes with that
+              meeting&apos;s summary, and with questions you ask about it, whichever you pick here.
+              Fully offline sends nothing.
             </p>
             {settings.offlineMode ? (
               <div className="warn-banner">Not available: Fully offline is on (previous step).</div>
             ) : (
               <div className="wiz-choices">
                 <ChoiceCard
-                  title="Transcript only"
-                  detail="Only the transcript text goes to the AI tool (default)"
+                  title="No automatic screenshots"
+                  detail="Polish gets the transcript; a summary also gets your notes, markers and marker stills (default)"
                   active={!settings.screenContext}
                   onPick={() => patch({ screenContext: false })}
                 />
                 <ChoiceCard
-                  title="Transcript + screen"
-                  detail="Also send screenshots and their recognized text to the AI tool"
+                  title="Automatic screenshots too"
+                  detail="Also send up to 10 screenshots and their recognized text to the AI tool"
                   active={settings.screenContext}
                   onPick={() => patch({ screenContext: true })}
                 />
@@ -630,7 +635,7 @@ export default function SetupWizard({ settings, onChange }: Props) {
               </li>
               <li>{settings.diarize ? (hf?.ok ? '✓ Speaker recognition on' : '△ Speaker recognition on - token not validated yet') : '- Speaker recognition off'}</li>
               <li>{settings.offlineMode ? '- Fully offline, no summaries' : ai?.available ? `✓ Polish + summaries via ${ai.name}` : `△ Summaries on, but ${ai?.name ?? 'the AI tool'} is not installed yet`}</li>
-              <li>{settings.screenContext && !settings.offlineMode ? '✓ Polish + summaries also see screenshots' : '- Screen context off'}</li>
+              <li>{settings.screenContext && !settings.offlineMode ? '✓ Polish + summaries also see automatic screenshots' : '- Automatic screenshots off'}</li>
               <li>{cal?.status === 'ok' ? '✓ Calendar connected' : '- Calendar not connected'}</li>
             </ul>
             <p className="hint">

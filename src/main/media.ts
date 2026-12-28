@@ -3,7 +3,8 @@ import path from "node:path";
 import { Readable } from "node:stream";
 
 /**
- * Serves a recording file for media:// with HTTP range support. Chromium seeks
+ * Serves a recording file (a track, or a marker's still) for media:// with
+ * HTTP range support. Chromium seeks
  * by asking for `Range: bytes=N-`; net.fetch(file://) ignores that and answers
  * 200 from byte 0, which kills the player on the first seek past the buffer.
  * Only paths inside `base` are served.
@@ -20,7 +21,10 @@ export function serveMedia(base: string, rel: string, range: string | null): Res
   } catch {
     return new Response("not found", { status: 404 });
   }
-  const headers = { "Content-Type": "video/webm", "Accept-Ranges": "bytes" };
+  const headers = {
+    "Content-Type": full.endsWith(".jpg") ? "image/jpeg" : "video/webm",
+    "Accept-Ranges": "bytes",
+  };
 
   const m = /^bytes=(\d*)-(\d*)$/.exec(range ?? "");
   if (!m || (!m[1] && !m[2])) {
