@@ -198,12 +198,19 @@ HeadObject, PutObject and DeleteObject.
 
 | Field | Meaning |
 |---|---|
-| Endpoint | `https://host[:port]` of the S3 API. Plain `http://` is accepted only for a server on this Mac (`localhost`, `127.0.0.1`, `::1`) with path-style addressing, because with the bucket in the host name the request would no longer go to that address; any other endpoint must use https. The rule is checked on the address each request is sent to |
+| Endpoint | `https://host[:port]` of the S3 API, without the bucket name. Plain `http://` is accepted only for a server on this Mac (`localhost`, `127.0.0.1`, `::1`) with path-style addressing, because with the bucket in the host name the request would no longer go to that address; any other endpoint must use https. The rule is checked on the address each request is sent to |
 | Region | the region the bucket lives in; `us-east-1` for servers that ignore it |
 | Bucket | the bucket name: letters, numbers, dots, hyphens and underscores, so it cannot change where a request goes |
 | Access key ID, Secret access key | a key that may read, write, list and delete in the bucket |
 | Path-style | on: the bucket is in the path (`endpoint/bucket/key`); off: in the host (`bucket.endpoint/key`) |
 | Folder inside the bucket | optional; the store's root is this folder |
+
+Enter `https://s3.eu-west-1.amazonaws.com` as the endpoint and `my-bucket` as the
+bucket, not `https://my-bucket.s3.eu-west-1.amazonaws.com` as the endpoint.
+With either addressing style, Test connection and Connect point out a repeated
+bucket name and show the endpoint to use, without sending requests. This check
+does not change the address of an already connected store. If a listing still
+fails with `NoSuchKey`, check the endpoint, bucket name and Path-style setting.
 
 Test connection checks `store.json` when the key may read it, then writes,
 reads back, lists and deletes one `connection-test-…` object inside the part of
