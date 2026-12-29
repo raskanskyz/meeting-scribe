@@ -2,10 +2,14 @@ import { app, BrowserWindow, ipcMain, screen } from "electron";
 import path from "node:path";
 import { fetchUpcoming } from "./calendar";
 import { isRecording } from "./tray";
+import type { CalendarEvent } from "../shared/types";
 
 const LEAD_MS = 2 * 60_000; // notify 2 minutes before the meeting
 const POLL_MS = 5 * 60_000;
-const HORIZON_HOURS = 2;
+const HORIZON_HOURS = 2; // timers are set only this far ahead
+// Read further than that, so a meeting moved later is seen at its new time even
+// when it is the only one; otherwise the read is empty and the old timer stays.
+const READ_HOURS = 24;
 const TOAST_W = 384;
 const TOAST_H = 118;
 const TOAST_TTL = 20_000;
@@ -132,6 +136,12 @@ export function testReminder(_win: BrowserWindow): void {
   showToast({ title: "Test meeting", invitees: [] });
 }
 
+/** One key per meeting and start time. Not `id`: it differs per calendar, and
+ *  macOS appends "/RID=<n>" to the external id when it detaches one occurrence
+ *  of a series, which can happen between two polls. */
+const reminderKey = (e: CalendarEvent) =>
+  `${(e.externalId ?? e.id).replace(/\/RID=\d+$/, "")}|${e.start}`;
+
 /** Watches the local calendar and pops an in-app toast shortly before each
  *  meeting; Start begins recording prefilled, Open just opens the app. */
 export function startMeetingReminders(win: BrowserWindow): void {
@@ -155,13 +165,22 @@ export function startMeetingReminders(win: BrowserWindow): void {
 
   const poll = async () => {
     try {
-      const res = await fetchUpcoming(HORIZON_HOURS);
+      const res = await fetchUpcoming(READ_HOURS);
       if (res.status !== "ok") return; // no access yet - next poll retries
+      const current = new Set(res.events.map(reminderKey));
+      // an empty read can be the helper failing for a moment, so it cancels nothing
+      if (current.size)
+        for (const [key, timer] of timers)
+          if (!current.has(key)) {
+            clearTimeout(timer);
+            timers.delete(key);
+          }
       for (const e of res.events) {
-        const key = `${e.id}|${e.start}`;
+        const key = reminderKey(e);
         if (notified.has(key) || timers.has(key)) continue;
         const delay = new Date(e.start).getTime() - LEAD_MS - Date.now();
         if (delay < -60_000) continue; // already well underway
+        if (delay > HORIZON_HOURS * 3_600_000) continue;
         timers.set(
           key,
           setTimeout(
