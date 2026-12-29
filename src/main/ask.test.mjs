@@ -330,3 +330,25 @@ test("Offline mode switched on during a failed try with the stills does not star
   assert.equal(t.calls.length, 1);
   assert.equal(copy.removed, 1);
 });
+
+test("an in-call answer warns when a marker still is unavailable", async () => {
+  // The recording-chat plan sends the marker stills with each question.
+  const t = tool("The signing step failed twice [L2].");
+  const res = await answerQuestion("What failed at the marker?", online(t, {
+    meeting: async () => ({ ...MEETING, notes: NOTES, images: null }),
+  }));
+  assert.equal(res.answer.warning, 'This answer does not use the marker stills.');
+  assert.equal(t.calls.length, 1);
+});
+
+test("a failed in-call still request warns when retried without its picture", async () => {
+  // A question about a still must not receive an unlabelled text-only answer.
+  const t = tool((opts) => opts.images ? new Error("Could not process image") : "It failed twice [L2].");
+  const { copy, meeting } = marked();
+  const res = await answerQuestion("What is shown at the marker?", online(t, {
+    meeting: async () => meeting,
+  }));
+  assert.equal(res.answer.warning, 'This answer does not use the marker stills.');
+  assert.equal(t.calls.length, 2);
+  assert.equal(copy.removed, 1);
+});

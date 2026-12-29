@@ -8,6 +8,7 @@ import type {
 /** the question last asked of one meeting and what came of it */
 export interface AskState {
   question: string;
+  draft?: string;
   pending?: boolean;
   answer?: AskAnswer;
   error?: string;

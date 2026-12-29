@@ -9,6 +9,8 @@ import { AppWindow, Check, Flag, Monitor, X } from "lucide-react";
 import { api } from "../api";
 import LevelMeter from "../components/LevelMeter";
 import Toggle from "../components/Toggle";
+import RecordingAsk from "../components/RecordingAsk";
+import type { AskState } from "../ask";
 import { fmtClock, fmtTs, langName } from "../fmt";
 import type { useRecorder } from "../hooks/useRecorder";
 import type { useRecordingNotes } from "../hooks/useRecordingNotes";
@@ -20,6 +22,7 @@ import {
   type AudioSetupStatus,
   type ScreenSource,
   type Settings,
+  type ProviderStatus,
 } from "../../../shared/types";
 
 interface Props {
@@ -28,6 +31,11 @@ interface Props {
   recorder: ReturnType<typeof useRecorder>;
   /** what is typed and flagged in the recording in progress */
   notes: ReturnType<typeof useRecordingNotes>;
+  asks: Record<string, AskState | undefined>;
+  onAsk: (id: string, question: string, recording: { title: string; elapsed: number }) => void;
+  onCancelAsk: (id: string) => void;
+  onAskDraft: (id: string, draft: string) => void;
+  ai: (ProviderStatus & { name: string }) | null;
   /** how meeting audio will be captured (system tap vs BlackHole) */
   audio: AudioSetupStatus | null;
   onRefreshAudio: () => void;
@@ -72,6 +80,11 @@ export default function RecordView({
   onChange,
   recorder,
   notes,
+  asks,
+  onAsk,
+  onCancelAsk,
+  onAskDraft,
+  ai,
   audio,
   onRefreshAudio,
   devices,
@@ -626,6 +639,9 @@ export default function RecordView({
             )}
           </section>
         )}
+
+        {recording && session && <RecordingAsk key={session} id={session} title={title} elapsed={elapsed}
+          offline={settings.offlineMode} ai={ai} notes={notes} ask={asks[session]} onAsk={onAsk} onCancel={onCancelAsk} onDraft={onAskDraft} />}
 
         <p className="note">
           The app may transcribe during the call. After you stop, it finishes

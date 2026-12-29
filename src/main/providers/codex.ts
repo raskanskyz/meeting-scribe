@@ -27,7 +27,7 @@ export const codex: Provider = {
   supportsImages: true,
   imageHint: 'The images are attached to this message.',
 
-  async run(bin, prompt, { model, timeoutMs, images }) {
+  async run(bin, prompt, { model, timeoutMs, images, signal }) {
     const args = [
       'exec',
       '--skip-git-repo-check', // cwd is the temp dir, not a repo
@@ -40,6 +40,6 @@ export const codex: Provider = {
       ...(images?.files ?? []).map((f) => `--image=${f}`),
       '-' // prompt from stdin
     ]
-    return unwrapCodex(await runCli('Codex', bin, args, prompt, timeoutMs))
+    return unwrapCodex(await runCli('Codex', bin, args, prompt, timeoutMs, undefined, signal))
   }
 }

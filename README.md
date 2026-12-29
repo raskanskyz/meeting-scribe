@@ -16,7 +16,7 @@ The screenshots below use made-up demo data.
 
 ![Asking about a meeting: the question under the summary, and an answer whose links name the speaker and time of each transcript line it cites](docs/screenshots/ask.png)
 
-![Recording: the timer with the microphone, call audio and screen tracks, and below them the notes field and two markers with stills of the recorded screen](docs/screenshots/record.png)
+![Recording: the timer with microphone, call audio and screen tracks, notes, two markers with stills, and an answered question](docs/screenshots/record.png)
 
 ![Settings: the Recording group of the grouped settings](docs/screenshots/settings.png)
 
@@ -90,12 +90,16 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   the meeting list shows the open items of every meeting, grouped by person,
   each with a link to its meeting. Regenerating a summary keeps the ticks of
   items whose words did not change.
-- **Ask about a meeting** - a question field on the meeting page sends your
-  question and that one meeting's transcript to the same AI tool, with the
-  notes, markers and marker stills you made while recording it. The answer
-  links to the transcript lines it cites: press a link to see the line and play
-  from there. The question and its answer are kept in memory only, one per
-  meeting, until you quit the app.
+- **Ask about a meeting** - during a recording, ask about the call so far under
+  Notes. The selected AI tool receives the transcript so far, your question,
+  notes, markers and up to 10 marker stills. The in-call transcript labels the
+  two tracks Mic and Call audio; it can miss the most recent recorder chunk.
+  The conversation is saved with the recording and continues on its meeting
+  page after Stop. Any transcribed meeting can also be queried from its own
+  page, where a cited line plays from that moment. Cancel ends a running question.
+  Offline mode blocks questions and cancels one in progress. If a marker still
+  cannot be used, Ask retries without stills and says the answer does not use them. In-call questions require a downloaded MLX model and live
+  transcription to be enabled before recording starts.
 - **Screen context (opt-in, off by default)** - polish and summaries can also
   use up to 10 automatic screenshots of the screen recording, taken when the
   picture changed, plus the text read from them on-device with Apple Vision.
@@ -106,8 +110,8 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   recorded, a marker also saves a still of it (JPEG, up to 1280 px wide). The
   meeting page shows your notes, each marker beside the transcript at its time
   with its still, and a mark on the player. The summary gets the notes as
-  guidance and every marker with its time, note and still, and so does a
-  question you ask about the meeting. A summary waits up to five seconds for
+  guidance and every marker with its time and note, plus the first 10 marker
+  stills; a question gets the same context. A summary waits up to five seconds for
   a still that is still being saved; when one misses it, the meeting page says
   so under the summary, and _Regenerate summary_ includes it once it is saved,
   if it is among the meeting's first 10 marker stills. See [Privacy](#privacy).
@@ -207,7 +211,7 @@ getUserMedia screen (desktop) ──►   rec:append ──► screen.webm
 notes, markers, marker stills ──►   rec:notes / rec:still ──► notes.json, marker-NN.jpg
                                     rec:finish  ─────────────►   python/transcribe.py (whisper + swift/diarize-sidecar)
                                                 └────────────►   claude / codex exec … (polish + summary)
-a question on a meeting page ───►   ask:question ────────────►   claude / codex exec … (that meeting's transcript, notes, markers and marker stills + the question)
+a question during or after a call ► ask:question ────────────►   claude / codex exec … (that meeting's transcript, notes, markers, stills and conversation)
                                     calendar:upcoming ────────►  swift/calendar-sidecar  (EventKit)
                                     (BlackHole route only)
                                     multi-out + output switch ►  swift/audio-sidecar     (CoreAudio)
@@ -225,6 +229,7 @@ Each recording is a folder in the recordings directory (Settings → Storage):
   screen.webm         # optional screen video (with mixed audio)
   live.jsonl          # text made during the call; only until the transcript is written
   notes.json          # notes typed while recording, and the markers (time, note, still)
+  chat.json           # questions and answers saved with this recording
   marker-01.jpg       # the still saved with marker 1, when the screen was recorded
   transcript.json/.md # final transcript (post-diarization, post-polish)
   transcript.raw.json # untouched ASR output, kept before the first polish
@@ -274,11 +279,16 @@ kept in a file only your macOS user can read.
 when you send the question, never before, and never another meeting. The notes
 you typed while recording that meeting, its markers and its marker stills (the
 first 10, with the text recognized in them) go with the question, as they do
-with its summary, whether screen context is on or off; the stills are copied to
+with its summary, whether screen context is on or off. If stills cannot be
+prepared or the tool rejects them, Ask retries without them and says so. The
+stills are copied to
 a temp folder that is deleted afterwards. The automatic screenshots of screen
-context are not sent with a question, also when screen context is on. The app keeps the question
-and the answer in memory only; the AI tool may keep its own history of what it
-was sent. In offline mode the field is disabled and nothing is sent.
+context are not sent with a question, also when screen context is on. Questions
+asked during a recording use the transcript available so far, labelled Mic and
+Call audio, including the open speech stretch. Earlier questions and answers
+are included in later questions and saved in `chat.json` with the recording;
+the AI tool may keep its own history of what it was sent. In offline mode the
+field is disabled, a running question is cancelled, and nothing is sent.
 
 **Screen context adds automatic screenshots to polish and summaries.** If you
 enable it, up to 10 screenshots taken when the picture changed (JPEG, up to

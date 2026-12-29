@@ -25,29 +25,47 @@ export function runCli(
   args: string[],
   prompt: string,
   timeoutMs: number,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  signal?: AbortSignal
 ): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Question cancelled.'))
+      return
+    }
     const child = spawn(bin, args, {
       cwd: os.tmpdir(), // neutral cwd so no project instructions file leaks into the prompt
       env: { ...env, PATH: childPath(bin, env.PATH) },
-      stdio: ['pipe', 'pipe', 'pipe']
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32'
     })
+    const abort = () => {
+      try {
+        if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL')
+        else child.kill('SIGKILL')
+      } catch {
+        // The process may have exited before the abort arrived.
+      }
+    }
+    signal?.addEventListener('abort', abort, { once: true })
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => {
-      child.kill('SIGKILL')
+      abort()
       reject(new Error(`${name} timed out after ${Math.round(timeoutMs / 1000)}s`))
     }, timeoutMs)
     child.stdout.on('data', (d) => (stdout += d))
     child.stderr.on('data', (d) => (stderr += d))
     child.on('error', (e) => {
       clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
       reject(e)
     })
     child.on('close', (code) => {
       clearTimeout(timer)
-      if (code === 0) resolve(stdout)
+      signal?.removeEventListener('abort', abort)
+      if (signal?.aborted) reject(new Error('Question cancelled.'))
+      else if (code === 0) resolve(stdout)
       else reject(new Error(stderr.trim().slice(-400) || `${path.basename(bin)} exited with code ${code}`))
     })
     child.stdin.on('error', () => {}) // EPIPE if the CLI exits before reading; close reports it

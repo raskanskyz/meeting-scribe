@@ -31,7 +31,7 @@ export const claude: Provider = {
   supportsImages: true,
   imageHint: 'View each image with the Read tool.',
 
-  async run(bin, prompt, { model, timeoutMs, images }) {
+  async run(bin, prompt, { model, timeoutMs, images, signal }) {
     // a stale ANTHROPIC_API_KEY overrides subscription login and fails with
     // "Invalid API key" - strip it so the CLI always uses its own auth
     const env = { ...process.env }
@@ -53,7 +53,8 @@ export const claude: Provider = {
       ['-p', '--output-format', 'json', '--model', model, '--strict-mcp-config', ...toolArgs],
       prompt,
       timeoutMs,
-      env
+      env,
+      signal
     )
     return unwrapClaude(out)
   }

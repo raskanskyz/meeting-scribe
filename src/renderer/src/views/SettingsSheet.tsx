@@ -361,8 +361,9 @@ export default function SettingsSheet({
                   transcribing after you stop took 27 seconds instead of about
                   3.5 minutes for a 30-minute call on an M3 Pro. The GPU is
                   busy about 7% of the call, and it waits while the Mac is hot
-                  or in Low Power Mode. Off
-                  means the Mac only records until you stop. Not used in
+                  or in Low Power Mode, unless you ask a question. Off
+                  means the Mac only records until you stop, and questions during
+                  the call are unavailable. Not used in
                   offline mode or with a CPU model. Applies to the next
                   recording.
                 </p>

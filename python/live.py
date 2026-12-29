@@ -19,8 +19,9 @@ stretch to <dir>/live.jsonl: track, first and last sample, a hash of the samples
 model, language and the kept segments. The transcribe step after Stop takes a
 line's text only when all of those match what it cut itself.
 
-stdin, one JSON per line: {"cmd":"pause"} {"cmd":"resume"}; closing stdin stops it.
-stdout, JSON lines: ready, span, error. It is killed at Stop: the stretch still
+stdin, one JSON per line: {"cmd":"pause"}, {"cmd":"resume"}, or
+{"cmd":"snapshot", "id":<request id>}; closing stdin stops it.
+stdout, JSON lines: ready, span, snapshot, error. It is killed at Stop: the stretch still
 open then, and any one being transcribed, are left to the step after Stop.
 """
 import argparse
@@ -50,6 +51,7 @@ class TailReader:
         self.path = path
         self.pos = 0
         self.f = None
+        self.on_wait = None
 
     def read(self, n):
         while True:
@@ -63,6 +65,8 @@ class TailReader:
                 data = self.f.read(min(n, size - self.pos))
                 self.pos += len(data)
                 return data
+            if self.on_wait:
+                self.on_wait(self.pos)
             time.sleep(0.05)
 
 
@@ -172,6 +176,7 @@ class Track:
         self.samples = Samples()
         self.cutter = SpanCutter()
         self.thread = None
+        self.barriers = queue.Queue()
 
 
 def decode(track, out, failed):
@@ -191,6 +196,21 @@ def decode(track, out, failed):
             out.put((track.name, np.concatenate(pending)))
             pending, n = [], 0
 
+    def caught_up(pos):
+        nonlocal pending, n
+        try:
+            request, target = track.barriers.get_nowait()
+        except queue.Empty:
+            return
+        if pos < target:
+            track.barriers.put((request, target))
+            return
+        if n:
+            out.put((track.name, np.concatenate(pending)))
+            pending, n = [], 0
+        out.put((None, (track.name, request)))
+
+    track.reader.on_wait = caught_up
     try:
         res = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=SR)
         with av.open(track.reader, mode="r", format="matroska", metadata_errors="ignore") as c:
@@ -217,15 +237,22 @@ def main():
     tracks = {n: Track(n, rec / f"{n}.webm") for n in ("mic", "system")}
     chunks = queue.Queue(maxsize=64)  # bounded: while paused the files hold the backlog
     failed, state = [], {"paused": False, "stop": False}
+    snapshots = queue.Queue()
+    cancelled = set()
 
     def control():
         for line in sys.stdin:
             try:
-                cmd = json.loads(line).get("cmd")
-            except ValueError:
+                message = json.loads(line)
+                cmd = message.get("cmd")
+            except (ValueError, AttributeError):
                 continue
             if cmd in ("pause", "resume"):
                 state["paused"] = cmd == "pause"
+            elif cmd == "snapshot" and isinstance(message.get("id"), str):
+                snapshots.put(message["id"])
+            elif cmd == "cancel_snapshot" and isinstance(message.get("id"), str):
+                cancelled.add(message["id"])
         state["stop"] = True  # the app is gone or closed our stdin
 
     threading.Thread(target=control, daemon=True).start()
@@ -235,16 +262,64 @@ def main():
 
     T.emit(type="ready")
     live = open(rec / T.LIVE_FILE, "a", encoding="utf-8")
+    snapshot_id = None
+    waiting = set()
     while not state["stop"]:
         if failed:
             T.emit(type="error", message=failed[0])
             sys.exit(1)
-        if state["paused"]:
+        if snapshot_id in cancelled:
+            cancelled.discard(snapshot_id)
+            snapshot_id = None
+            waiting.clear()
+        if snapshot_id is None:
+            try:
+                snapshot_id = snapshots.get_nowait()
+            except queue.Empty:
+                pass
+            if snapshot_id in cancelled:
+                cancelled.discard(snapshot_id)
+                snapshot_id = None
+            if snapshot_id is not None:
+                for name, track in tracks.items():
+                    try:
+                        size = os.path.getsize(track.reader.path)
+                    except FileNotFoundError:
+                        continue
+                    waiting.add(name)
+                    track.barriers.put((snapshot_id, size))
+        if snapshot_id is not None and not waiting:
+            by_track = {"mic": [], "system": []}
+            for key, segments in T.read_live(args.dir).items():
+                if key[0] in by_track and key[4] == model and key[5] == args.language:
+                    by_track[key[0]].extend(segments)
+            for name, track in tracks.items():
+                cutter = track.cutter
+                if cutter.triggered and track.samples.n:
+                    first = int(max(track.samples.base, cutter.cur_start - cutter.pad))
+                    last = track.samples.base + track.samples.n
+                    if last > first:
+                        by_track[name].extend(T.transcribe_span(
+                            track.samples.slice(first, last), first, args.model_dir, args.language))
+            by_track["mic"] = T.drop_bleed(by_track["mic"], by_track["system"])
+            segments = sorted(
+                ({**segment, "speaker": "Mic" if name == "mic" else "Call audio"}
+                 for name, items in by_track.items() for segment in items),
+                key=lambda segment: segment["start"],
+            )
+            T.emit(type="snapshot", id=snapshot_id, segments=segments)
+            snapshot_id = None
+        if state["paused"] and snapshot_id is None:
             time.sleep(0.2)
             continue
         try:
             name, a = chunks.get(timeout=0.5)
         except queue.Empty:
+            continue
+        if name is None:
+            track_name, request = a
+            if request == snapshot_id:
+                waiting.discard(track_name)
             continue
         t = tracks[name]
         t.samples.add(a)

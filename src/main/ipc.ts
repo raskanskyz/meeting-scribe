@@ -72,10 +72,12 @@ import {
 import { detect, listProviders, selected, status } from "./providers";
 import { updateSettingsFile } from "./settingsFile";
 import { answerQuestion } from "./ask";
+import { appendChat, readChat } from "./chat";
 import { DIARIZE_MODEL, modelEngine } from "../shared/types";
 import type { TranscriptMatch } from "../shared/search";
 import type {
   AskResult,
+  AskTurn,
   FinishResult,
   KeptFolder,
   FileTrack,
@@ -449,6 +451,11 @@ export async function restoreOutputDevice(): Promise<void> {
 }
 
 export function registerIpc(win: BrowserWindow): void {
+  const questions = new Map<string, AbortController>();
+  const snapshotted = new Set<string>();
+  const stoppedQuestions = new Set<string>();
+  let liveSessionId: string | null = null;
+  let liveStartReason: string | null = null;
   const share = registerShareIpc(win, { loadSettings, saveSettings });
   const linker = createLinker({
     file: path.join(app.getPath("userData"), "library", "links.json"),
@@ -810,6 +817,7 @@ export function registerIpc(win: BrowserWindow): void {
     const next = await saveSettings(patch);
     if ("appearance" in patch)
       nativeTheme.themeSource = themeSource(next.appearance);
+    if (next.offlineMode) for (const question of questions.values()) question.abort();
     if (next.offlineMode || !next.transcribeDuringCall) await live.stop();
     if ("hideFromCapture" in patch) {
       if (!win.isDestroyed()) win.setContentProtection(!!next.hideFromCapture);
@@ -1040,8 +1048,15 @@ export function registerIpc(win: BrowserWindow): void {
     openSessions.add(id);
 
     const model = modelFor(s, s.language);
-    // a transcriber left from a call whose window crashed would make start() a no-op
+    // A stale question must not read a new recording's transcriber.
+    if (liveSessionId) questions.get(liveSessionId)?.abort();
     await live.stop();
+    liveSessionId = id;
+    liveStartReason = s.offlineMode ? "Turn Offline mode off before the next recording to ask during it."
+      : !s.transcribeDuringCall ? "Turn on Transcribe during the call in Settings for the next recording."
+      : modelEngine(model) !== "mlx" ? "Choose an MLX transcription model for the next recording to ask during it."
+      : !isDownloaded(model) ? "Download the transcription model before the next recording to ask during it."
+      : null;
     if (liveTranscriptionWanted(s, model, isDownloaded(model)))
       live.start([
         "--dir",
@@ -1065,6 +1080,8 @@ export function registerIpc(win: BrowserWindow): void {
   ipcMain.handle(
     "rec:abort",
     async (_e, id: string): Promise<KeptFolder | null> => {
+      questions.get(id)?.abort();
+      if (liveSessionId === id) liveSessionId = null;
       await live.stop();
       markRecording(false);
       await restoreOutputDevice();
@@ -1134,6 +1151,11 @@ export function registerIpc(win: BrowserWindow): void {
       id: string,
       meta: Omit<RecordingMeta, "id" | "hasTranscript">,
     ): Promise<FinishResult> => {
+      if (!snapshotted.has(id) && questions.has(id)) {
+        stoppedQuestions.add(id);
+        questions.get(id)?.abort();
+      }
+      if (liveSessionId === id) liveSessionId = null;
       await live.stop();
       const initial = share.initialSharing();
       // the folder name is the start time; createdAt is when Stop was pressed
@@ -1541,42 +1563,82 @@ export function registerIpc(win: BrowserWindow): void {
     },
   );
 
+  ipcMain.handle("ask:liveStatus", (_e, id: string): string | null => {
+    const settings = loadSettings();
+    if (settings.offlineMode) return "Offline mode is on, so nothing is sent.";
+    if (!openSessions.has(id) || liveSessionId !== id) return "The recording has ended.";
+    if (!live.running()) return liveStartReason ?? "Transcription stopped. Ask after this recording is transcribed or start a new recording.";
+    return null;
+  });
+
+  ipcMain.handle("ask:history", async (_e, id: string): Promise<AskTurn[]> => {
+    const dir = typeof id === "string" ? recordingFolder(loadSettings().recordingsDir, id) : null;
+    return dir ? readChat(dir) : [];
+  });
+  ipcMain.handle("ask:cancel", (_e, id: string) => questions.get(id)?.abort());
+
   ipcMain.handle(
     "ask:question",
-    (_e, id: string, question: string): Promise<AskResult> => {
-      // the folders this question reads, known once the meeting is read
+    async (_e, id: string, question: string, recording?: { title: string; elapsed: number; notesIncomplete?: boolean }): Promise<AskResult> => {
+      if (typeof id !== "string") return { error: "Recording not found." };
+      if (questions.has(id)) return { error: "A question is already running." };
+      const controller = new AbortController();
+      questions.set(id, controller);
       const read: string[] = [];
-      return answerQuestion(question, {
-        offline: () => loadSettings().offlineMode,
-        llm: () => activeLlm(loadSettings(), () => read),
-        meeting: async () => {
-          const dir = typeof id === "string" ? share.dirFor(id) : null;
-          if (!dir) return null;
-          read.push(dir);
-          const [meta, segments] = await Promise.all([
-            readJson<RecordingMeta>(path.join(dir, "meta.json")),
-            readJson<TranscriptSegment[]>(path.join(dir, "transcript.json")),
-          ]);
-          if (!meta || !Array.isArray(segments) || !segments.length) return null;
-          // notes and stills are kept only with this Mac's own recordings
-          const own = recordingFolder(loadSettings().recordingsDir, id);
-          if (own) read.push(own);
-          const notes = own ? await readNotes(own) : null;
-          const images =
-            own && notes
-              ? await collectMeetingImages(own, notes, loadSettings(), null)
-              : null;
-          return {
-            title: meta.title,
-            createdAt: meta.createdAt,
-            speakers: meta.speakers ?? [],
-            segments,
-            notes,
-            images,
-            release: async () => images?.cleanup(),
-          };
-        },
-      });
+      let historyUnavailable = false;
+      const own = typeof id === "string" ? recordingFolder(loadSettings().recordingsDir, id) : null;
+      try {
+        const result = await answerQuestion(question, {
+          offline: () => loadSettings().offlineMode,
+          signal: controller.signal,
+          llm: () => activeLlm(loadSettings(), () => read),
+          meeting: async () => {
+            const isRecording = !!recording && openSessions.has(id) && liveSessionId === id;
+            if (recording && (!isRecording || !own)) return null;
+            const dir = isRecording ? own : typeof id === "string" ? share.dirFor(id) : null;
+            if (!dir) return null;
+            read.push(dir);
+            const [meta, segments, history] = await Promise.all([
+              isRecording ? Promise.resolve(null) : readJson<RecordingMeta>(path.join(dir, "meta.json")),
+              isRecording ? live.snapshot(controller.signal).then((segments) => { snapshotted.add(id); return segments; }) : readJson<TranscriptSegment[]>(path.join(dir, "transcript.json")),
+              own ? readChat(own).catch(() => { historyUnavailable = true; return []; }) : Promise.resolve([]),
+            ]);
+            if ((!isRecording && !meta) || !Array.isArray(segments) || (!isRecording && !segments.length)) return null;
+            if (own && own !== dir) read.push(own);
+            const notes = own ? await readNotes(own) : null;
+            const images = own && notes ? await collectMeetingImages(own, notes, loadSettings(), null) : null;
+            return {
+              title: isRecording ? String(recording?.title ?? "") : meta!.title,
+              createdAt: isRecording ? `Recording, ${Math.floor(recording?.elapsed ?? 0)} seconds so far` : meta!.createdAt,
+              speakers: isRecording ? ["Mic", "Call audio"] : meta!.speakers ?? [],
+              recording: isRecording,
+              segments, history, notes, images,
+              release: async () => images?.cleanup(),
+            };
+          },
+        });
+        if (controller.signal.aborted) return { error: stoppedQuestions.has(id) ? "The recording stopped before the question could be answered." : "Question cancelled." };
+        if (result.answer && recording?.notesIncomplete) {
+          result.answer.warning = [result.answer.warning, "Newer notes or marker stills may not be included because their save could not be confirmed."].filter(Boolean).join(" ");
+        }
+        if (result.answer && own) {
+          try {
+            if (historyUnavailable) throw new Error("Conversation is unreadable");
+            await appendChat(own, { question, answer: result.answer });
+          } catch {
+            result.answer.warning = [result.answer.warning, historyUnavailable
+              ? "Earlier questions could not be read; this answer was not saved."
+              : "This answer could not be saved."].filter(Boolean).join(" ");
+          }
+        }
+        return result;
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error) };
+      } finally {
+        snapshotted.delete(id);
+        stoppedQuestions.delete(id);
+        if (questions.get(id) === controller) questions.delete(id);
+      }
     },
   );
 

@@ -2,6 +2,8 @@ export interface RunOptions {
   /** model name/alias for this provider; '' = the CLI's own default */
   model: string
   timeoutMs: number
+  /** Cancels the provider process when a question is stopped. */
+  signal?: AbortSignal
   /** screenshots the prompt refers to: the temp dir holding them and the files in it */
   images?: { dir: string; files: string[] }
 }

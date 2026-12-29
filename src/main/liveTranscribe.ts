@@ -1,5 +1,7 @@
 import type { Settings } from "../shared/types";
 import { modelEngine } from "../shared/types";
+import { randomUUID } from "node:crypto";
+import type { TranscriptSegment } from "../shared/types";
 
 /** The in-call transcriber: python/live.py, one process per recording, following
  *  mic.webm and system.webm while the recorder appends to them. */
@@ -55,6 +57,11 @@ export function createLiveTranscriber(deps: LiveDeps) {
   const pollMs = deps.pollMs ?? 15_000;
   const stopWaitMs = deps.stopWaitMs ?? 5_000;
   let run: Run | null = null;
+  const snapshots = new Map<string, { resolve: (segments: TranscriptSegment[]) => void; reject: (error: Error) => void }>();
+  const failSnapshots = (message: string) => {
+    for (const request of snapshots.values()) request.reject(new Error(message));
+    snapshots.clear();
+  };
 
   const check = async (r: Run) => {
     const hot = await deps.hot();
@@ -68,6 +75,13 @@ export function createLiveTranscriber(deps: LiveDeps) {
     r.proc = deps.spawn(r.args, (ev) => {
       // runSidecar reports the exit code 143 of the SIGTERM at Stop as an error
       if (ev.type === "error" && !r.stopping) deps.log(`live transcription: ${String(ev.message)}`);
+      if (ev.type === "snapshot" && typeof ev.id === "string") {
+        const request = snapshots.get(ev.id);
+        if (request && Array.isArray(ev.segments)) {
+          snapshots.delete(ev.id);
+          request.resolve(ev.segments as TranscriptSegment[]);
+        }
+      }
     });
     const proc = r.proc;
     void proc.promise.then(
@@ -82,6 +96,7 @@ export function createLiveTranscriber(deps: LiveDeps) {
   // transcribes whatever the call did not.
   const onExit = (r: Run, proc: LiveSidecar, code: number) => {
     if (r.stopping || r.proc !== proc) return;
+    failSnapshots("Transcription stopped before the question could be answered.");
     if (r.restarts < 1) {
       r.restarts++;
       deps.log(`live transcription exited with code ${code}; restarting once`);
@@ -89,6 +104,7 @@ export function createLiveTranscriber(deps: LiveDeps) {
       return;
     }
     clearInterval(r.timer);
+    if (run === r) run = null;
     deps.log(`live transcription stopped (exit code ${code}); the rest is transcribed after Stop`);
   };
 
@@ -107,6 +123,7 @@ export function createLiveTranscriber(deps: LiveDeps) {
       const r = run;
       if (!r) return;
       run = null;
+      failSnapshots("Transcription stopped before the question could be answered.");
       r.stopping = true;
       clearInterval(r.timer);
       r.proc.cancel();
@@ -120,6 +137,27 @@ export function createLiveTranscriber(deps: LiveDeps) {
       deps.log("live transcription did not exit when asked; killing it");
       r.proc.kill();
       await Promise.race([exited, wait(stopWaitMs)]);
+    },
+    snapshot(signal?: AbortSignal): Promise<TranscriptSegment[]> {
+      const r = run;
+      if (!r || signal?.aborted) return Promise.reject(new Error("Transcription is not running."));
+      const id = randomUUID();
+      return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => finish(new Error("Transcription did not catch up in time.")), 30 * 60_000);
+        const abort = () => finish(new Error("Question cancelled."));
+        const finish = (error?: Error, segments?: TranscriptSegment[]) => {
+          clearTimeout(timeout);
+          signal?.removeEventListener("abort", abort);
+          snapshots.delete(id);
+          if (error) {
+            r.proc.send({ cmd: "cancel_snapshot", id });
+            reject(error);
+          } else resolve(segments ?? []);
+        };
+        snapshots.set(id, { resolve: (segments) => finish(undefined, segments), reject: (error) => finish(error) });
+        signal?.addEventListener("abort", abort, { once: true });
+        r.proc.send({ cmd: "snapshot", id });
+      });
     },
     running: () => run !== null,
   };

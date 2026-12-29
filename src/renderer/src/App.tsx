@@ -156,12 +156,11 @@ export default function App() {
     Record<string, { stored: boolean; landing: number } | undefined>
   >({});
 
-  // the question asked of each meeting and its answer live here for the same
-  // reason, and only here: never written to disk, they last until the app
-  // quits or another recordings folder is opened (closing the window only
-  // hides it)
+  // In-flight state stays here across navigation; completed turns are saved
+  // with the recording and reloaded on its meeting page.
   const [asks, setAsks] = useState<Record<string, AskState | undefined>>({});
   const asking = useRef<Set<string>>(new Set());
+  const askGeneration = useRef<Record<string, number>>({});
 
   // the AI tool chosen in Settings and whether it was found, with the choice
   // it was read for; null until read
@@ -341,21 +340,30 @@ export default function App() {
     [rereadSnippet],
   );
 
-  const askMeeting = useCallback(async (id: string, question: string) => {
+  const askMeeting = useCallback(async (id: string, question: string, recording?: { title: string; elapsed: number }) => {
     if (asking.current.has(id)) return;
     asking.current.add(id);
+    const generation = (askGeneration.current[id] ?? 0) + 1;
+    askGeneration.current[id] = generation;
     const folder = folderRead.current;
-    setAsks((p) => ({ ...p, [id]: { question, pending: true } }));
-    const res = await api
-      .askMeeting(id, question)
-      .catch((e) => ({ answer: undefined, error: String(e) }));
-    // another recordings folder is open now: this id names another meeting there
-    if (folder !== folderRead.current) return;
+    setAsks((p) => ({ ...p, [id]: { ...p[id], question, pending: true, answer: undefined, error: undefined } }));
+    let res: { answer?: import('../../shared/types').AskAnswer; error?: string };
+    if (recording) {
+      const saved = await recNotes.flush().catch(() => null);
+      if (askGeneration.current[id] !== generation) return;
+      res = await api.askMeeting(id, question, { ...recording, notesIncomplete: !saved || !saved.stored || saved.late.length > 0 }).catch((e) => ({ error: String(e) }));
+    } else {
+      res = await api.askMeeting(id, question).catch((e) => ({ error: String(e) }));
+    }
+    if (folder !== folderRead.current || askGeneration.current[id] !== generation) return;
     asking.current.delete(id);
-    setAsks((p) => ({
-      ...p,
-      [id]: { question, answer: res.answer, error: res.error },
-    }));
+    setAsks((p) => ({ ...p, [id]: { ...p[id], question, draft: res.answer ? '' : p[id]?.draft, answer: res.answer, error: res.error, pending: false } }));
+  }, [recNotes.flush]);
+  const cancelAsk = useCallback((id: string) => {
+    askGeneration.current[id] = (askGeneration.current[id] ?? 0) + 1;
+    asking.current.delete(id);
+    void api.cancelAsk(id);
+    setAsks((p) => ({ ...p, [id]: { ...p[id], question: p[id]?.question ?? '', pending: false } }));
   }, []);
 
   useEffect(() => {
@@ -953,6 +961,11 @@ export default function App() {
             onChange={setSettings}
             recorder={recorder}
             notes={recNotes}
+            asks={asks}
+            onAsk={askMeeting}
+            onCancelAsk={cancelAsk}
+            onAskDraft={(id, draft) => setAsks((p) => ({ ...p, [id]: { ...p[id], question: p[id]?.question ?? '', draft } }))}
+            ai={aiTool?.choice === toolChoice ? aiTool.status : null}
             devices={devices}
             micId={micId}
             systemId={systemId}
@@ -998,6 +1011,7 @@ export default function App() {
             offline={settings.offlineMode}
             ask={asks[openRec.id]}
             onAsk={(question) => askMeeting(openRec.id, question)}
+            onCancelAsk={() => cancelAsk(openRec.id)}
             onGenerate={() => runAiJob(openRec.id, "summary")}
             onLint={() => runAiJob(openRec.id, "lint")}
             onRename={(next) => rename(openRec.id, next)}
