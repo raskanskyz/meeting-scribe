@@ -6,7 +6,7 @@ Local meeting recorder + transcriber for macOS. Records two tracks - your mic, a
 
 The screenshots below use made-up demo data.
 
-![A finished meeting: the meeting list with upcoming meetings beside the summary, with the player fixed at the bottom](docs/screenshots/meeting.png)
+![A finished meeting: the meeting list with the next upcoming meeting beside the summary, with the player fixed at the bottom](docs/screenshots/meeting.png)
 
 ![The same meeting further down: speaker timeline and transcript, in the dark appearance](docs/screenshots/meeting-dark.png)
 
