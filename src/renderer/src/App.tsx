@@ -15,6 +15,7 @@ import {
 } from "../../shared/types";
 import { useRecorder } from "./hooks/useRecorder";
 import { useRecordingNotes } from "./hooks/useRecordingNotes";
+import { useTheme } from "./hooks/useTheme";
 import type { LastSave } from "./lastSave";
 import RecordView from "./views/RecordView";
 import MeetingView from "./views/MeetingView";
@@ -59,6 +60,7 @@ export default function App() {
   const [calendar, setCalendar] = useState<CalendarResult | null>(null);
   const [sheet, setSheet] = useState<SettingsGroup | null>(null);
   const sidebar = useRef<SidebarHandle>(null);
+  useTheme(settings?.theme);
 
   // recorder + device selection live here (not in RecordView) so recording
   // keeps working while a meeting is open and can be driven from the tray menu

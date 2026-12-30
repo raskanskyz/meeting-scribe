@@ -159,6 +159,12 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   answer is cut at 4,000 characters. See [docs/agent-access.md](docs/agent-access.md).
 - **Light and dark** - follows macOS by default; pick one under Settings →
   Appearance.
+- **Theme colors** - Settings → Appearance recolors the meeting list and the
+  accents, in Slack's four-color order: sidebar, selected, highlight, attention.
+  Pick Paper (the default), Pine, Plum, Harbor, Graphite or **Surprise me**, or
+  **Import** a pasted line of hex colors, a Slack theme string included;
+  **Copy** gives the line to share. Text colors are lightened or darkened until
+  they read; the reading page and the recording bar keep their own colors.
 - **Menu-bar app** - start/stop from the tray or ⌘R; the window can be closed
   while recording continues. (BlackHole route only: the output device
   auto-switches during recording and is restored afterwards.)

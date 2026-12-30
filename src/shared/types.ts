@@ -109,6 +109,10 @@ export interface Settings {
   systemCapture: "auto" | "loopback" | "blackhole";
   /** light or dark window; 'system' follows macOS */
   appearance: Appearance;
+  /** the theme's line of hex colors; '' or a bad value is Paper */
+  theme: string;
+  /** the last pasted or surprise theme line, offered as Yours; '' until there is one */
+  myTheme: string;
   /** every store the person connected; their keys live in the secrets file, not here */
   stores: StoreConfig[];
   /** id of the store that holds the shared library ('' = none) */
