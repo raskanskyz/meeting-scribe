@@ -18,6 +18,11 @@
   --rec: #c2362b;
   --ok: #3f7a4a;
   --hl: #f7e7a6;
+  /* section headings; a theme gives them its attention color */
+  --head: var(--acci);
+  /* the recording bar and Show recording keep Paper's red under every theme */
+  --recfill: #a4322a;
+  --onrec: #fff;
   --s0: #2f6f73;
   --s1: #8a4a2f;
   --s2: #6a4c93;
@@ -46,6 +51,8 @@
     --rec: #e0705f;
     --ok: #8fc79a;
     --hl: #4a4020;
+    --recfill: #e0705f;
+    --onrec: #1c1915;
     --s0: #6fb8bc;
     --s1: #d9916f;
     --s2: #a88fd0;
@@ -385,8 +392,8 @@ mark {
   height: 40px;
   /* clears the window's traffic lights */
   padding: 0 12px 0 84px;
-  background: var(--acc);
-  color: var(--onacc);
+  background: var(--recfill);
+  color: var(--onrec);
   -webkit-app-region: drag;
   user-select: none;
 }
@@ -405,7 +412,7 @@ mark {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--onacc);
+  background: var(--onrec);
   animation: pulse 1.6s ease-in-out infinite;
 }
 .recbar[data-state="paused"] .recbar-dot,
@@ -446,27 +453,27 @@ mark {
   width: 40px;
   height: 4px;
   margin-right: 4px;
-  background: color-mix(in srgb, var(--onacc) 30%, transparent);
+  background: color-mix(in srgb, var(--onrec) 30%, transparent);
 }
 .recbar .meter i {
-  background: var(--onacc);
+  background: var(--onrec);
 }
 .recbar-btn {
   flex: none;
   padding: 0 11px;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--onacc) 45%, transparent);
-  color: var(--onacc);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--onrec) 45%, transparent);
+  color: var(--onrec);
   font-weight: 600;
   -webkit-app-region: no-drag;
 }
 .recbar-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--onacc) 14%, transparent);
+  background: color-mix(in srgb, var(--onrec) 14%, transparent);
 }
 .recbar-btn.solid,
 .recbar-btn.solid:hover:not(:disabled) {
-  background: var(--onacc);
+  background: var(--onrec);
   box-shadow: none;
-  color: var(--acc);
+  color: var(--recfill);
 }
 
 .side {
@@ -566,6 +573,18 @@ mark {
   padding: 0;
   border-left: 1px solid color-mix(in srgb, var(--onacc) 35%, transparent);
   border-radius: 0 var(--r) var(--r) 0;
+}
+.app.live .newrec-main,
+.app.live .newrec-caret {
+  background: var(--recfill);
+  color: var(--onrec);
+}
+.app.live .newrec-main:hover:not(:disabled),
+.app.live .newrec-caret:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--recfill) 88%, var(--tx));
+}
+.app.live .newrec-caret {
+  border-left-color: color-mix(in srgb, var(--onrec) 35%, transparent);
 }
 .side-import {
   display: flex;
@@ -993,7 +1012,7 @@ input.title-input:focus {
   align-items: center;
   gap: 10px;
   margin: 24px 0 8px;
-  color: var(--acci);
+  color: var(--head);
   font: 600 10.5px var(--sans);
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -2179,7 +2198,7 @@ button.tl-name:hover .tl-name-text,
 .themes legend {
   margin-bottom: 8px;
 }
-.themes > .theme {
+.themes > label.theme {
   position: relative;
   display: flex;
   flex: 1 1 0;
@@ -2194,7 +2213,7 @@ button.tl-name:hover .tl-name-text,
   font-weight: 400;
   cursor: pointer;
 }
-.themes > .theme.on {
+.themes > label.theme.on {
   box-shadow: inset 0 0 0 2px var(--acc);
 }
 .theme input {
@@ -2226,6 +2245,141 @@ button.tl-name:hover .tl-name-text,
 }
 .theme-swatch.system {
   background: linear-gradient(135deg, #f6f1e8 50%, #1c1915 50%);
+}
+
+/* a legend takes no part in the fieldset's gap */
+.theme-colors > legend {
+  margin-bottom: 8px;
+}
+.palettes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.palettes > label.palette {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  /* Paper, the four built-ins and Yours fit one row of the sheet */
+  width: 72px;
+  padding: 7px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px var(--ln);
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.palettes > label.palette.on {
+  box-shadow: inset 0 0 0 2px var(--acc);
+  font-weight: 600;
+}
+.theme-strip {
+  display: flex;
+  height: 28px;
+  overflow: hidden;
+  border: 1px solid var(--ln);
+  border-radius: 4px;
+}
+.theme-strip i {
+  flex: 1;
+}
+.theme-strip i:first-child {
+  flex: 3;
+}
+.import-theme {
+  width: min(420px, 92%);
+  padding: 18px 20px;
+  border: 1px solid var(--ln);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 24px 60px var(--shade);
+  color: var(--tx);
+}
+.import-theme::backdrop {
+  background: color-mix(in srgb, #000 36%, transparent);
+}
+.import-theme form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.import-theme label {
+  font-size: 12px;
+  font-weight: 600;
+}
+.import-theme input {
+  font-family: var(--mono);
+}
+.import-theme-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+}
+.import-theme-result .theme-strip {
+  flex: none;
+  width: 72px;
+}
+
+/* A theme other than Paper: useTheme puts the derived colors on the root, and
+   the meeting list takes its own set. */
+:root[data-themed] .side {
+  --bg: var(--side-bg);
+  --pn: var(--side-pn);
+  --pn2: var(--side-pn2);
+  --ln: var(--side-ln);
+  --tgoff: var(--side-tgoff);
+  --tx: var(--side-tx);
+  --dm: var(--side-dm);
+  --ft: var(--side-ft);
+  --acc: var(--side-acc);
+  --acci: var(--side-acci);
+  --onacc: var(--side-onacc);
+  --rec: var(--side-rec);
+  --hl: var(--side-hl);
+  color-scheme: var(--side-scheme);
+  color: var(--tx);
+}
+:root[data-themed] .side mark {
+  color: var(--side-marktx);
+}
+:root[data-themed] .side .up-text em {
+  color: var(--side-soon);
+}
+:root[data-themed] .side .modes em {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--side-badge);
+  color: var(--side-badgetx);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+:root[data-themed] .side .mrow.on {
+  --tx: var(--side-seltx);
+  --dm: var(--side-seldm);
+  --ft: var(--side-seldm);
+  --acci: var(--side-seltx);
+  --rec: var(--side-selrec);
+  background: var(--side-sel);
+  color: var(--tx);
+}
+/* the accent is the row's own fill, so its focus ring takes the row's text */
+:root[data-themed] .side .mrow.on:focus-visible,
+:root[data-themed] .side .mrow.on :focus-visible {
+  outline-color: var(--side-seltx);
+}
+/* the rename field has its own surface, not the selected row's */
+:root[data-themed] .side .mrow.on input {
+  --tx: var(--side-tx);
+}
+:root[data-themed] .app.live .side .newrec {
+  border-radius: var(--r);
+  box-shadow: 0 0 0 1px var(--side-tx);
+}
+/* the highlight is checked against --dm, not --ft */
+:root[data-themed] .seg.on time {
+  color: var(--dm);
 }
 
 .wizard {

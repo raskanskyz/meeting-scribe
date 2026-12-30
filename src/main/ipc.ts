@@ -120,6 +120,8 @@ const DEFAULT_SETTINGS: Settings = {
   hideFromCapture: true,
   systemCapture: "auto",
   appearance: "system",
+  theme: "",
+  myTheme: "",
   stores: [],
   libraryStore: "",
   awayStore: "",

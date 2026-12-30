@@ -6,6 +6,7 @@ import ConnectStoreForm from "../components/ConnectStoreForm";
 import DownloadError from "../components/DownloadError";
 import PhoneSettings from "../components/PhoneSettings";
 import ProviderPicker from "../components/ProviderPicker";
+import ThemeColors from "../components/ThemeColors";
 import Toggle from "../components/Toggle";
 import { useModalFocus } from "../modalFocus";
 import type { Appearance } from "../../../shared/appearance";
@@ -973,7 +974,7 @@ export default function SettingsSheet({
 
           {group === "appearance" && (
             <fieldset className="field themes">
-              <legend>Theme</legend>
+              <legend>Light or dark</legend>
               {THEMES.map((t) => (
                 <label
                   key={t.id}
@@ -993,6 +994,10 @@ export default function SettingsSheet({
                 </label>
               ))}
             </fieldset>
+          )}
+
+          {group === "appearance" && (
+            <ThemeColors theme={settings.theme} myTheme={settings.myTheme} onSave={save} />
           )}
         </div>
       </div>
