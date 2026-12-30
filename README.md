@@ -89,7 +89,9 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   checkbox, and its tick is saved with the meeting. The **Actions** tab above
   the meeting list shows the open items of every meeting, grouped by person,
   each with a link to its meeting. Regenerating a summary keeps the ticks of
-  items whose words did not change.
+  items whose words did not change. In the tab, an item's meeting link shows
+  when you point at the item or Tab to it, and clicking the item opens the
+  meeting.
 - **Ask about a meeting** - during a recording, ask about the call so far under
   Notes. The selected AI tool receives the transcript so far, your question,
   notes, markers and up to 10 marker stills. The in-call transcript labels the
@@ -115,10 +117,15 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   a still that is still being saved; when one misses it, the meeting page says
   so under the summary, and _Regenerate summary_ includes it once it is saved,
   if it is among the meeting's first 10 marker stills. See [Privacy](#privacy).
-- **Calendar aware** - a Swift EventKit sidecar lists upcoming meetings above
-  the meeting list, each with a Record button that starts a recording with the
-  title and invitees filled in and a Prepare link that fills them in without
-  starting, and notifies you two minutes before a meeting starts.
+- **Calendar aware** - a Swift EventKit sidecar lists the next upcoming
+  meeting above the meeting list (_Show all_ or ⌘3 lists the next 24 hours),
+  with a Record button that starts a recording with the title and invitees
+  filled in and a Prepare link that fills them in without starting, and notifies
+  you two minutes before a meeting starts. A meeting more than 15 minutes away
+  shows these buttons when you point at it or Tab to it.
+- **A quiet meeting list** - each row is a title and a time. Point at a row for
+  the people, length and source; a search that finds a meeting by a person shows
+  who was there.
 - **One page per meeting** - summary, speaker timeline and transcript on one
   page, with the player (1×, 1.5× or 2×) always in view. After a recording
   stops, the page shows four steps as they run: Transcribe, Name speakers,

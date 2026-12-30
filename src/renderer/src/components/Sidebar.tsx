@@ -11,10 +11,7 @@ import { flushSync } from "react-dom";
 import {
   ChevronDown,
   FileAudio,
-  Layers,
   MoreHorizontal,
-  Smartphone,
-  Users,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -67,9 +64,6 @@ interface Props {
   onOpen: (id: string, found?: FoundLine) => void;
   /** the search field's text changed */
   onSearchEdit: () => void;
-  /** first sentence of each meeting's summary, by recording id; null when
-   *  the meeting has no summary */
-  snippets: Record<string, string | null>;
   /** each meeting's action items as its summary saves them, by recording id */
   actions: Record<string, ActionItem[]>;
   onActionDone: (
@@ -131,7 +125,7 @@ type Range = "7d" | "30d" | "90d" | "all" | "custom";
 type Status = "all" | "done" | "todo";
 
 /** how many upcoming meetings show before "Show all" */
-const UPCOMING_SHOWN = 2;
+const UPCOMING_SHOWN = 1;
 
 /** typing waits this long (ms) for a pause before spoken words are searched */
 const SEARCH_PAUSE = 150;
@@ -143,14 +137,28 @@ const ownEnter = (e: { key: string; stopPropagation(): void }) => {
   if (e.key === "Enter") e.stopPropagation();
 };
 
-function modelName(repo: string): string {
-  return repo.split("/").pop() ?? repo;
-}
-
 function eventWhen(e: CalendarEvent): string {
   const start = new Date(e.start);
   const day = dayName(start);
   return `${day === "Today" ? "" : `${day} `}${clock(start)}`;
+}
+
+/** what a meeting's row leaves out, shown when the pointer rests on it */
+function rowDetails(r: RecordingMeta, people: string): string {
+  const from = r.sharedFrom;
+  return [
+    r.title,
+    people,
+    minutes(r.durationSec),
+    r.source === "phone" && "Recorded on a phone",
+    r.source === "import" && "Imported from a file",
+    from &&
+      (from.own
+        ? "Shared by you, in the library only"
+        : `Shared by ${from.name}`),
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
@@ -161,7 +169,6 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
     activeId,
     onOpen,
     onSearchEdit,
-    snippets,
     actions,
     onActionDone,
     progress,
@@ -616,8 +623,8 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                         onActionDone(a.id, a.index, a.text, done);
                       }}
                     />
-                    <span className="arow-text">
-                      <span>{a.text}</span>
+                    <span className="arow-text" title={a.title}>
+                      <span onClick={() => onOpen(a.id)}>{a.text}</span>
                       <button
                         className="link"
                         dir={textDir(a.title)}
@@ -707,17 +714,21 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
               </button>
             );
             return (
-              <div className="up" key={e.id}>
+              <div className={soon ? "up soon" : "up"} key={e.id}>
                 <span className="up-text">
                   <b dir={textDir(e.title)}>{e.title}</b>
                   <small>
                     {soon && <em>{soon}</em>}
                     {soon && " · "}
                     {eventWhen(e)}
-                    {!allUpcoming && e.videoLink && " · "}
-                    {!allUpcoming && join}
-                    {!allUpcoming && " · "}
-                    {!allUpcoming && prepare}
+                    {!allUpcoming && (
+                      <span className="up-links">
+                        {e.videoLink && " · "}
+                        {join}
+                        {" · "}
+                        {prepare}
+                      </span>
+                    )}
                     {allUpcoming && e.myStatus === "pending" && (
                       <> · awaiting reply</>
                     )}
@@ -846,7 +857,6 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
               r.rosterTracks,
             );
             const count = names.length ? "" : headcount(r, voicesNamed);
-            const snippet = snippets[r.id];
             const match = lines?.byId.get(r.id);
             const all = opened.includes(r.id);
             // cut here as well, so Show fewer does not wait for a search
@@ -855,6 +865,12 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
             const unlisted = (match?.total ?? 0) - listed.length;
             // a meeting listed only for what was said in it opens there
             const first = match && !named(r) ? match.hits[0] : undefined;
+            // who was there shows only when the search found the meeting by it
+            const byPerson =
+              !!phrase &&
+              named(r) &&
+              !r.title.toLowerCase().includes(phrase.toLowerCase());
+            const people = names.join(", ") || count;
             const open = () =>
               first ? openAt(r.id, lines!.phrase, first) : onOpen(r.id);
             return (
@@ -865,6 +881,7 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                   role="button"
                   tabIndex={0}
                   aria-current={r.id === activeId ? "true" : undefined}
+                  title={rowDetails(r, people)}
                   onClick={open}
                   onKeyDown={(e) => e.key === "Enter" && open()}
                   onContextMenu={(e) => {
@@ -894,61 +911,21 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                       {r.title}
                     </b>
                   )}
-                  <small className="mrow-meta">
-                    {rowTime(start)} · {minutes(r.durationSec)}
-                    {r.link && r.link.ids.length > 1 && (
-                      <span
-                        className="mrow-src"
-                        title="Recordings of this meeting from different people or devices, shown as one"
-                      >
-                        {" · "}
-                        <Layers size={11} aria-hidden="true" />{" "}
-                        {r.link.ids.length} captures
-                      </span>
-                    )}
-                    {r.sharedFrom && (
-                      <span
-                        className="mrow-src"
-                        title={
-                          r.sharedFrom.own
-                            ? "Shared by you, in the library only"
-                            : `Shared by ${r.sharedFrom.name}`
-                        }
-                      >
-                        {" · "}
-                        <Users size={11} aria-hidden="true" />{" "}
-                        <bdi>{r.sharedFrom.own ? "Shared" : r.sharedFrom.name}</bdi>
-                      </span>
-                    )}
-                    {r.source === "phone" && (
-                      <span className="mrow-src" title="Recorded on a phone">
-                        {" · "}
-                        <Smartphone size={11} aria-hidden="true" /> Phone
-                      </span>
-                    )}
-                    {r.source === "import" && (
-                      <span className="mrow-src" title="Imported from a file">
-                        {" · "}
-                        <FileAudio size={11} aria-hidden="true" /> File
-                      </span>
-                    )}
-                    {(names.length > 0 || count) && (
-                      <span title={r.invitees?.join(", ")}>
-                        {" · "}
-                        {count}
-                        {/* each name on its own: a Hebrew name beside an
-                            English one, a comma or a time would otherwise
-                            trade places with it */}
-                        {names.map((n, i) => (
-                          <Fragment key={i}>
-                            {i > 0 && ", "}
-                            <bdi>{n}</bdi>
-                          </Fragment>
-                        ))}
-                      </span>
-                    )}
-                    {r.audioDeletedAt && <> · transcript only</>}
-                  </small>
+                  <small className="mrow-meta">{rowTime(start)}</small>
+                  {byPerson && people && (
+                    <small className="mrow-people">
+                      {count}
+                      {/* each name on its own: a Hebrew name beside an
+                          English one or a comma would otherwise trade places
+                          with it */}
+                      {names.map((n, i) => (
+                        <Fragment key={i}>
+                          {i > 0 && ", "}
+                          <bdi>{n}</bdi>
+                        </Fragment>
+                      ))}
+                    </small>
+                  )}
                   {r.link?.offers.slice(0, 1).map((o) => (
                     <span key={o.id} className="mrow-offer">
                       <span>
@@ -997,12 +974,6 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
                         <i />
                       </span>
                     </span>
-                  ) : match ? null : snippet ? (
-                    <i className="mrow-snip" dir={textDir(snippet)}>
-                      {snippet}
-                    </i>
-                  ) : !r.hasTranscript ? (
-                    <span className="mrow-none">Not transcribed</span>
                   ) : null}
                   {match && (
                     <span className="mrow-hits">
@@ -1093,13 +1064,6 @@ const Sidebar = forwardRef<SidebarHandle, Props>(function Sidebar(
           title="Offline mode: nothing leaves this Mac (no downloads, polish, summaries or questions)"
         />
         <span>Offline</span>
-        <button
-          className="side-model"
-          title={`Transcription model: ${settings.activeModel}`}
-          onClick={() => onOpenSettings("models")}
-        >
-          {modelName(settings.activeModel)}
-        </button>
       </div>
     </nav>
   );

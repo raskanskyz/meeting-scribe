@@ -709,12 +709,25 @@ mark {
   margin-top: 1px;
 }
 .arow-text {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.arow-text > span {
+  cursor: pointer;
+}
+/* the meeting an item came from shows on hover or focus. Clipped, not removed,
+   so Tab and Shift-Tab still reach it */
+.arow:not(:hover, :focus-within) .link {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .arow.done .arow-text > span {
   color: var(--ft);
@@ -731,6 +744,7 @@ mark {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
+  position: relative;
 }
 .up-text {
   display: flex;
@@ -769,6 +783,25 @@ mark {
   width: 6px;
   height: 6px;
 }
+/* A meeting that is not about to start keeps its buttons out of sight until it
+   is pointed at or tabbed into. Transparent, not hidden, so Tab reaches them. */
+.up:not(.soon) .up-btn {
+  position: absolute;
+  right: 6px;
+  opacity: 0;
+}
+.up:not(.soon) .up-links,
+.sec-row .icon {
+  opacity: 0;
+}
+.up:hover .up-btn,
+.up:focus-within .up-btn,
+.up:hover .up-links,
+.up:focus-within .up-links,
+.sec-row:hover .icon,
+.sec-row:focus-within .icon {
+  opacity: 1;
+}
 
 .filters {
   display: flex;
@@ -786,8 +819,9 @@ mark {
 .mrow {
   position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 8px;
   padding: 8px;
   border-radius: 6px;
   cursor: pointer;
@@ -799,24 +833,35 @@ mark {
   background: var(--pn2);
   box-shadow: inset 2px 0 0 var(--acc);
 }
+/* the title and time share the first line; whatever else a row holds takes
+   lines of its own */
+.mrow > * {
+  flex-basis: 100%;
+  min-width: 0;
+}
 .mrow-title,
-.mrow-meta,
-.mrow-snip {
+.mrow-meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mrow-title {
-  padding-inline-end: 22px;
+.mrow > .mrow-title {
+  flex: 1 1 0;
   font: 600 14px/1.25 var(--serif);
 }
 .mrow-meta,
-.mrow-none {
+.mrow-people {
   color: var(--dm);
   font-size: 11.5px;
 }
-.mrow-none {
-  color: var(--ft);
+.mrow > .mrow-meta {
+  flex: none;
+}
+/* room for the row's Actions button */
+.mrow.on > .mrow-meta,
+.mrow:hover > .mrow-meta,
+.mrow:focus-within > .mrow-meta {
+  margin-inline-end: 22px;
 }
 .mrow-offer {
   display: flex;
@@ -825,13 +870,6 @@ mark {
   align-items: baseline;
   color: var(--dm);
   font-size: 11.5px;
-}
-.mrow-src svg {
-  vertical-align: -1px;
-}
-.mrow-snip {
-  color: var(--dm);
-  font: italic 12.5px/1.35 var(--serif);
 }
 .mrow-job {
   color: var(--acci);
@@ -842,7 +880,8 @@ mark {
   color: var(--rec);
   font-size: 11.5px;
 }
-.mrow-more {
+.mrow > .mrow-more {
+  flex-basis: auto;
   position: absolute;
   top: 5px;
   right: 4px;
@@ -906,17 +945,6 @@ mark {
   color: var(--dm);
   font-size: 12px;
 }
-.side-model {
-  max-width: 150px;
-  margin-left: auto;
-  padding: 0 4px;
-  overflow: hidden;
-  box-shadow: none;
-  color: var(--ft);
-  font: 11px var(--mono);
-  text-overflow: ellipsis;
-}
-
 .main {
   grid-row: 2;
   display: flex;
