@@ -38,21 +38,13 @@ import {
 
 type Page = "meeting" | "recording";
 
-/** the first sentence of a summary, for a meeting's row in the list */
-function firstSentence(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  const end = flat.search(/[.!?](\s|$)/);
-  return end === -1 ? flat : flat.slice(0, end + 1);
-}
-
 export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [page, setPage] = useState<Page>("meeting");
   const [openId, setOpenId] = useState<string | null>(null);
   const [recs, setRecs] = useState<RecordingMeta[] | null>(null);
-  const [snippets, setSnippets] = useState<Record<string, string | null>>(
-    {},
-  );
+  // whether each transcribed meeting has a summary, once it has been read
+  const [summarized, setSummarized] = useState<Record<string, boolean>>({});
   // each transcribed meeting's action items, for the open list across meetings
   const [actions, setActions] = useState<Record<string, ActionItem[]>>({});
   // bumped after a tick is saved, so the open meeting reads its summary again
@@ -185,14 +177,12 @@ export default function App() {
   >(null);
   const finds = useRef(0);
 
-  // list rows show the first sentence of each summary; null marks a meeting
-  // read and found without one. A summary is read once and again after the
-  // job that rewrites it
-  const snippetsRead = useRef<Set<string>>(new Set());
-  const [snippetEpoch, setSnippetEpoch] = useState(0);
-  const rereadSnippet = useCallback((id: string) => {
-    snippetsRead.current.delete(id);
-    setSnippetEpoch((n) => n + 1);
+  // a summary is read once and again after the job that rewrites it
+  const summariesRead = useRef<Set<string>>(new Set());
+  const [summaryEpoch, setSummaryEpoch] = useState(0);
+  const rereadSummary = useCallback((id: string) => {
+    summariesRead.current.delete(id);
+    setSummaryEpoch((n) => n + 1);
   }, []);
 
   const pickedFirst = useRef(false);
@@ -218,8 +208,8 @@ export default function App() {
     if (listedDir.current !== undefined && listedDir.current !== recordingsDir) {
       folderRead.current += 1;
       pickedFirst.current = false;
-      snippetsRead.current = new Set();
-      setSnippets({});
+      summariesRead.current = new Set();
+      setSummarized({});
       setActions({});
       asking.current = new Set();
       setAsks({});
@@ -243,9 +233,9 @@ export default function App() {
     let first: RecordingMeta | undefined;
     for (const r of recs) {
       if (!r.hasTranscript) continue;
-      const snippet = snippets[r.id];
-      if (snippet === undefined) return; // its summary has not been read yet
-      if (snippet !== null) {
+      const has = summarized[r.id];
+      if (has === undefined) return; // its summary has not been read yet
+      if (has) {
         first = r;
         break;
       }
@@ -253,21 +243,21 @@ export default function App() {
     pickedFirst.current = true;
     first ??= recs.find((r) => r.hasTranscript) ?? recs[0];
     if (first) setOpenId(first.id);
-  }, [recs, snippets, openId]);
+  }, [recs, summarized, openId]);
 
   useEffect(() => {
     const folder = folderRead.current;
     const todo = (recs ?? []).filter(
-      (r) => r.hasTranscript && !snippetsRead.current.has(r.id),
+      (r) => r.hasTranscript && !summariesRead.current.has(r.id),
     );
-    todo.forEach((r) => snippetsRead.current.add(r.id));
+    todo.forEach((r) => summariesRead.current.add(r.id));
     void (async () => {
       for (const r of todo) {
         const summary = await api.getSummary(r.id);
         if (folder !== folderRead.current) return;
-        const text = summary ? firstSentence(summary.executiveSummary) : null;
-        setSnippets((prev) =>
-          prev[r.id] === text ? prev : { ...prev, [r.id]: text },
+        const has = !!summary;
+        setSummarized((prev) =>
+          prev[r.id] === has ? prev : { ...prev, [r.id]: has },
         );
         setActions((prev) => ({
           ...prev,
@@ -275,7 +265,7 @@ export default function App() {
         }));
       }
     })();
-  }, [recs, snippetEpoch]);
+  }, [recs, summaryEpoch]);
 
   const setActionDone = useCallback(
     async (id: string, index: number, text: string, done: boolean) => {
@@ -322,7 +312,7 @@ export default function App() {
       if (type === "summary") {
         const res = await api.generateSummary(id);
         notice = { type, error: res.error };
-        rereadSnippet(id);
+        rereadSummary(id);
       } else {
         const res = await api.lintTranscript(id);
         notice = { type, error: res.error, changed: res.changed };
@@ -339,7 +329,7 @@ export default function App() {
       setAiJobs((p) => ({ ...p, [id]: undefined }));
       setAiNotices((p) => ({ ...p, [id]: notice }));
     },
-    [rereadSnippet],
+    [rereadSummary],
   );
 
   const askMeeting = useCallback(async (id: string, question: string, recording?: { title: string; elapsed: number }) => {
@@ -435,10 +425,10 @@ export default function App() {
           p.phase === "error"
         ) {
           setLibEpoch((n) => n + 1);
-          if (p.phase === "done") rereadSnippet(p.recordingId);
+          if (p.phase === "done") rereadSummary(p.recordingId);
         }
       }),
-    [noteProgress, rereadSnippet],
+    [noteProgress, rereadSummary],
   );
 
   const refreshScreenSources = useCallback(async () => {
@@ -901,7 +891,6 @@ export default function App() {
           setFind(found ? { ...found, id, n: ++finds.current } : null);
         }}
         onSearchEdit={() => setFind(null)}
-        snippets={snippets}
         actions={actions}
         onActionDone={setActionDone}
         progress={txProgress}
