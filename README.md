@@ -212,6 +212,7 @@ npm run package:share  # zip with DMG + INSTALL.txt for sharing with peers (unsi
 node tests/download.test.ts          # likewise ask.test.ts, days.test.ts, lastSave.test.ts, markerPlaces.test.ts, media.test.ts, openActions.test.ts, places.test.ts, screenCapture.test.ts, speakerLabel.test.ts, steps.test.ts, stillSize.test.ts, summaryClipboard.test.ts, textDir.test.ts, timelineView.test.ts
 uv run --with numpy python tests/test_mic_speakers.py   # likewise test_mlx_vad.py
 uv run tests/test_live_follow.py   # transcribing during the call; decodes a real recording, no model needed
+uv run tests/test_no_usage_reporting.py   # naming speakers contacts no server; no model needed
 ```
 
 ## How it works
