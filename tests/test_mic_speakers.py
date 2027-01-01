@@ -1,5 +1,7 @@
 """Mic-track echo drop + speaker split. Run: uv run --with numpy python tests/test_mic_speakers.py"""
+import json
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -96,5 +98,65 @@ vps = {"Eran": {}, "Yonatan": {}, "Dana": {}}
 assert t.roster_allowed(["Yonatan Levi"], vps) == {"Yonatan"}
 assert t.roster_allowed(["Yonatan Levi"], vps, "Eran") == {"Yonatan", "Eran"}
 assert t.roster_allowed([], vps, "eran") == {"Eran"}
+
+# MES-113's approved plan, part known-voices-beyond-invite: an entry with no
+# address that is no known voice is a group, and lifts the limit
+assert t.roster_allowed(["dana@example.com", "Platform Team"], vps, "Eran") is None
+assert t.roster_allowed(["Dana Cohen"], vps) == {"Dana"}
+assert t.roster_allowed(["team@example.com"], vps) == set()
+
+# ...and with the captain's "strong match" answer, a voice off the invite is
+# named from 0.70 while an invited one keeps the threshold
+def named(sim, allowed):
+    voice = {"Dana": {"embedding": [sim, (1 - sim * sim) ** 0.5, 0.0, 0.0]}}
+    return t.name_clusters(["S0"], {"S0": A}, voice, 0.55, allowed)["S0"]
+
+
+assert named(0.69, set()) == ("Speaker 1", False)
+assert named(0.71, set()) == ("Dana", True)
+assert named(0.56, {"Dana"}) == ("Dana", True)
+assert named(0.56, None) == ("Dana", True)
+
+
+# ...and a short voice closer to its own voiceprint (0.80) than to the voice it
+# resembles (0.60) keeps its name, and leaves the larger voice unnamed
+def identify(turns, embs, voiceprints):
+    return t.identify_speakers(turns, [f"S{i}" for i in range(len(embs))], np.stack(embs),
+                               voiceprints, 0.55, None)
+
+
+short = np.array([0.6, 0.8, 0.0, 0.0])
+dana = {"Dana": {"embedding": [0.0, 1.0, 0.0, 0.0]}}
+names, _ = identify([(0, 300, "S0"), (300, 310, "S1")], [A, short], dana)
+assert names == {"S0": "Speaker 1", "S1": "Dana"}, names
+# closer to the larger voice (0.95) than to its voiceprint: one speaker still
+names, _ = identify([(0, 300, "S0"), (300, 310, "S1")],
+                    [A, np.array([0.95, 0.312, 0.0, 0.0])],
+                    {"Dana": {"embedding": [0.5, 0.866, 0.0, 0.0]}})  # 0.75 to S1
+assert names == {"S0": "Dana", "S1": "Dana"}, names
+# a scrap that keeps the speaker's own name joins them without replacing the
+# voice data that renaming enrolls
+big, scrap = np.array([0.6, 0.8, 0.0, 0.0]), np.array([0.9, 0.0, 0.436, 0.0])
+names, chips = identify([(0, 300, "S0"), (300, 310, "S1")], [big, scrap],
+                        {"Dana": {"embedding": list(A)}})  # 0.60 and 0.90, 0.54 apart
+assert names == {"S0": "Dana", "S1": "Dana"}, names
+assert [c["embedding"] for c in chips] == [list(big)], chips
+
+
+# the same limits reach the files a transcription writes
+def finalized(invitees, sim):
+    rec = Path(tempfile.mkdtemp())
+    (rec / "meta.json").write_text(json.dumps({"invitees": invitees}))
+    (rec / "voiceprints.json").write_text(json.dumps(
+        {"Noa": {"embedding": [sim, (1 - sim * sim) ** 0.5, 0.0, 0.0]}}))
+    fake_diarize([(0, 60, "S0")], ["S0"], [A])
+    t.finalize(str(rec), {"system": segs((0, 60))}, {"system": (rec / "system.webm", "x")},
+               "cache", str(rec / "voiceprints.json"), 0.55, owner="Eran")
+    return [s["speaker"] for s in json.loads((rec / "transcript.json").read_text())]
+
+
+assert finalized(["dana@example.com"], 0.69) == ["Speaker 1"]
+assert finalized(["dana@example.com"], 0.71) == ["Noa"]
+assert finalized(["dana@example.com", "Platform Team"], 0.56) == ["Noa"]
 
 print("ok")

@@ -107,6 +107,19 @@ assert out["speakers"] == ["Speaker 1", "Speaker 2"], out
 # with no saved voiceprint for the owner, the most speech still decides
 assert run(recording(*two_mic, {}))["speakers"] == ["Eran", "Speaker 1"]
 
+# MES-113's approved plan, part known-voices-beyond-invite: a group on the invite
+# lifts the limit; without one, a voice off the invite needs 0.70
+def reidentified(invitees, sim):
+    d = recording([seg(0, 60, "Hi", "Speaker 1", "SPEAKER_00")],
+                  [chip("SPEAKER_00", "Speaker 1", OTHER)], {"invitees": invitees},
+                  {"Noa": {"embedding": [0.0, 0.0, sim, (1 - sim * sim) ** 0.5]}})
+    return run(d)["speakers"]
+
+
+assert reidentified(["dana@example.com"], 0.69) == ["Speaker 1"]
+assert reidentified(["dana@example.com"], 0.71) == ["Noa"]
+assert reidentified(["dana@example.com", "Platform Team"], 0.56) == ["Noa"]
+
 # a name typed by hand that no voiceprint reproduces is kept
 d = recording([seg(0, 60, "Hi", "Danielle", "SPEAKER_00")],
               [chip("SPEAKER_00", "Danielle", OTHER, True)], {})
