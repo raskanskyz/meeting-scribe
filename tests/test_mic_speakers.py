@@ -143,6 +143,17 @@ names, chips = identify([(0, 300, "S0"), (300, 310, "S1")], [big, scrap],
 assert names == {"S0": "Dana", "S1": "Dana"}, names
 assert [c["embedding"] for c in chips] == [list(big)], chips
 
+# a second short voice of that name, closer to the larger voice (0.80) than to
+# the voiceprint (0.60), does not carry the name over to it either
+names, _ = identify([(0, 300, "S0"), (300, 310, "S1"), (310, 320, "S2")],
+                    [A, short, np.array([0.8, 0.6, 0.0, 0.0])], dana)
+assert names == {"S0": "Speaker 1", "S1": "Dana", "S2": "Dana"}, names
+# between two short voices the merge picks as it did: the later one stands
+_, chips = identify([(0, 5, "S0"), (5, 15, "S1"), (15, 315, "S2")],
+                    [np.array([0.0, 0.0, 1.0, 0.0]), np.array([0.9, 0.0, 0.436, 0.0]), big],
+                    {"Dana": {"embedding": [0.6, 0.0, 0.8, 0.0]}})
+assert [c["embedding"] for c in chips if c["name"] == "Dana"] == [[0.9, 0.0, 0.436, 0.0]], chips
+
 
 # the same limits reach the files a transcription writes
 def finalized(invitees, sim):

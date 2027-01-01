@@ -120,6 +120,20 @@ assert reidentified(["dana@example.com"], 0.69) == ["Speaker 1"]
 assert reidentified(["dana@example.com"], 0.71) == ["Noa"]
 assert reidentified(["dana@example.com", "Platform Team"], 0.56) == ["Noa"]
 
+# a name the user typed stays, even when a voice now eligible matches it better,
+# and its voiceprint is not handed to another, unlike voice
+typed = dict(chip("SPEAKER_00", "Alex", OTHER, True), typed=True)
+jordan = {"Jordan": {"embedding": list(OTHER)}, "Alex": {"embedding": list(ERAN)}}
+for invitees in (["dana@example.com"], ["Platform Team"]):
+    d = recording([seg(0, 60, "Hi", "Alex", "SPEAKER_00"), seg(60, 90, "Yes", "Speaker 1", "SPEAKER_01")],
+                  [typed, chip("SPEAKER_01", "Speaker 1", ERAN)], {"invitees": invitees}, jordan)
+    assert run(d, owner=None)["speakers"] == ["Alex", "Speaker 1"]
+    assert json.loads((d / "speakers.json").read_text())[0]["typed"] is True
+# a label saved without that mark may be automatic, so the better match replaces it
+d = recording([seg(0, 60, "Hi", "Alex", "SPEAKER_00")], [chip("SPEAKER_00", "Alex", OTHER, True)],
+              {"invitees": ["Platform Team"]}, jordan)
+assert run(d)["speakers"] == ["Jordan"]
+
 # a name typed by hand that no voiceprint reproduces is kept
 d = recording([seg(0, 60, "Hi", "Danielle", "SPEAKER_00")],
               [chip("SPEAKER_00", "Danielle", OTHER, True)], {})

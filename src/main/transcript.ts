@@ -6,6 +6,8 @@ export interface SpeakerRecord {
   cluster: string
   name: string
   matched: boolean
+  /** the user typed this name, so Re-identify never replaces it */
+  typed?: boolean
   embedding: number[]
 }
 

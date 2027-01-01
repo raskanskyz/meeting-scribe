@@ -78,7 +78,8 @@ On macOS 14.2+ (the default path) the app taps system audio directly - no audio 
   higher); an invited group (an entry with no address that is no known voice)
   lifts that limit. **Re-identify
   speakers** on a meeting re-names it from its saved voice data with the current
-  voiceprints and your name setting (no audio is re-processed; text edits stay).
+  voiceprints and your name setting (no audio is re-processed; text edits and
+  names you type stay).
 - **AI polish & summaries** - if a supported AI CLI is installed
   ([Claude Code](https://claude.com/claude-code) or
   [Codex](https://developers.openai.com/codex/cli)), transcripts get an

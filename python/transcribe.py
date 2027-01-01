@@ -535,7 +535,8 @@ def roster_allowed(invitees, voiceprints, owner=None):
     return allowed
 
 
-def name_clusters(ordered, emb_by_label, voiceprints, threshold=MATCH_THRESHOLD, allowed=None):
+def name_clusters(ordered, emb_by_label, voiceprints, threshold=MATCH_THRESHOLD, allowed=None,
+                  typed=None):
     """Match cluster centroids against enrolled voiceprints; unknowns get Speaker N.
 
     Pairs are claimed best-similarity-first (one cluster per name), so an
@@ -545,7 +546,9 @@ def name_clusters(ordered, emb_by_label, voiceprints, threshold=MATCH_THRESHOLD,
     claiming cluster - the diarizer split one person, and the same-name merge
     in finalize folds the pieces back together. With `allowed` (the calendar
     roster) any other voiceprint is a candidate only from GUEST_THRESHOLD, or
-    from `threshold` when that is stricter."""
+    from `threshold` when that is stricter. `typed` (cluster -> name) holds the
+    names the user typed: no match replaces them, and each claims its
+    voiceprint first."""
     import numpy as np
 
     sims = []
@@ -565,6 +568,9 @@ def name_clusters(ordered, emb_by_label, voiceprints, threshold=MATCH_THRESHOLD,
     sims.sort(key=lambda s: -s[0])
 
     names, claimed = {}, {}
+    for lbl, own in (typed or {}).items():
+        names[lbl] = (own, True)
+        claimed.update({name: lbl for name in voiceprints if name.casefold() == own.casefold()})
     for _sim, lbl, name in sims:
         if lbl in names or name in claimed:
             continue
@@ -639,18 +645,23 @@ def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed
             dur[lbl] += te - ts
     maxd = max(dur.values(), default=0.0)
     big = [lbl for lbl in ordered if dur[lbl] >= max(FRAGMENT_SEC, 0.08 * maxd)]
-    unfolded = set()  # close enough to fold, but their own voiceprint is closer
+    into = {}  # short voice -> the cluster it resembles enough to fold into
+    own_voice = set()  # names a short voice keeps: its voiceprint is closer
     for lbl in ordered:
         if lbl not in big and big:
             nearest = max(big, key=lambda b: cosine(emb_by_label[lbl], emb_by_label[b]))
             likeness = cosine(emb_by_label[lbl], emb_by_label[nearest])
-            name, matched = named[lbl]
-            own = cosine(emb_by_label[lbl], voiceprints[name]["embedding"]) if matched else 0.0
             if likeness >= FOLD_COSINE:
-                if likeness >= own:
-                    parent[find(lbl)] = find(nearest)
-                else:
-                    unfolded.add(lbl)
+                into[lbl] = nearest
+                name, matched = named[lbl]
+                if matched and cosine(emb_by_label[lbl], voiceprints[name]["embedding"]) > likeness:
+                    own_voice.add(name.lower())
+    # every short voice of such a name stays out: one that folded would carry
+    # the name into the larger voice, and the same-name merge would follow it
+    unfolded = {lbl for lbl in into if named[lbl][1] and named[lbl][0].lower() in own_voice}
+    for lbl, nearest in into.items():
+        if lbl not in unfolded:
+            parent[find(lbl)] = find(nearest)
 
     for i, a in enumerate(ordered):
         for b in ordered[i + 1:]:
@@ -661,7 +672,7 @@ def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed
                 # the chip takes the representative's embedding, which renaming
                 # enrolls: a scrap of speech must not stand for the speaker
                 x, y = find(a), find(b)
-                if y in unfolded:
+                if y in unfolded and x in big:
                     x, y = y, x
                 parent[x] = y
 
@@ -1092,7 +1103,8 @@ def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MA
                  and c["cluster"].startswith("mic:") == want_mic and c.get("embedding")]
         named = name_clusters([c["cluster"] for c in group],
                               {c["cluster"]: c["embedding"] for c in group},
-                              voiceprints, threshold, allowed)
+                              voiceprints, threshold, allowed,
+                              {c["cluster"]: c["name"] for c in group if c.get("typed")})
         for c in group:
             name, matched = named[c["cluster"]]
             # a hand-typed name the voiceprints no longer reproduce stays
