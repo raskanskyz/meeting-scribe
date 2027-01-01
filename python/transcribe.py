@@ -646,7 +646,7 @@ def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed
     maxd = max(dur.values(), default=0.0)
     big = [lbl for lbl in ordered if dur[lbl] >= max(FRAGMENT_SEC, 0.08 * maxd)]
     into = {}  # short voice -> the cluster it resembles enough to fold into
-    own_voice = set()  # names a short voice keeps: its voiceprint is closer
+    keeps = set()  # short voices closer to their own voiceprint
     for lbl in ordered:
         if lbl not in big and big:
             nearest = max(big, key=lambda b: cosine(emb_by_label[lbl], emb_by_label[b]))
@@ -655,19 +655,29 @@ def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed
                 into[lbl] = nearest
                 name, matched = named[lbl]
                 if matched and cosine(emb_by_label[lbl], voiceprints[name]["embedding"]) > likeness:
-                    own_voice.add(name.lower())
-    # every short voice of such a name stays out: one that folded would carry
-    # the name into the larger voice, and the same-name merge would follow it
-    unfolded = {lbl for lbl in into if named[lbl][1] and named[lbl][0].lower() in own_voice}
+                    keeps.add(lbl)
+    own_voice = {named[lbl][0].lower() for lbl in keeps}
+    # another short voice of such a name must not lead the same-name merge to a
+    # larger voice. It still folds into one that matched a different name, and
+    # then leaves its own name out of that merge; otherwise it stays out, since
+    # folding would hand the name over
+    unfolded, renamed = set(), set()
     for lbl, nearest in into.items():
-        if lbl not in unfolded:
-            parent[find(lbl)] = find(nearest)
+        name, matched = named[lbl]
+        if matched and name.lower() in own_voice:
+            other, known = named[nearest]
+            if lbl in keeps or not known or other.lower() == name.lower():
+                unfolded.add(lbl)
+                continue
+            renamed.add(lbl)
+        parent[find(lbl)] = find(nearest)
 
     for i, a in enumerate(ordered):
         for b in ordered[i + 1:]:
             na = named[a][0] if named[a][1] else None
             nb = named[b][0] if named[b][1] else None
-            same_name = na and nb and na.strip().lower() == nb.strip().lower()
+            same_name = na and nb and na.strip().lower() == nb.strip().lower() \
+                and not renamed & {a, b}
             if same_name:
                 # the chip takes the representative's embedding, which renaming
                 # enrolls: a scrap of speech must not stand for the speaker

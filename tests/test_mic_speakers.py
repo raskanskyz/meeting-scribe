@@ -148,6 +148,12 @@ assert [c["embedding"] for c in chips] == [list(big)], chips
 names, _ = identify([(0, 300, "S0"), (300, 310, "S1"), (310, 320, "S2")],
                     [A, short, np.array([0.8, 0.6, 0.0, 0.0])], dana)
 assert names == {"S0": "Speaker 1", "S1": "Dana", "S2": "Dana"}, names
+# ...while one closer to another named speaker (0.80) than to that voiceprint
+# (0.60) stays with that speaker, and does not join the two
+names, _ = identify([(0, 300, "S0"), (300, 310, "S1"), (310, 320, "S2")],
+                    [A, short, np.array([0.8, 0.6, 0.0, 0.0])],
+                    {**dana, "Noa": {"embedding": [0.7, 0.0, 0.714, 0.0]}})  # 0.56 to S2
+assert names == {"S0": "Noa", "S1": "Dana", "S2": "Noa"}, names
 # between two short voices the merge picks as it did: the later one stands
 _, chips = identify([(0, 5, "S0"), (5, 15, "S1"), (15, 315, "S2")],
                     [np.array([0.0, 0.0, 1.0, 0.0]), np.array([0.9, 0.0, 0.436, 0.0]), big],
