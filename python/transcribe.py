@@ -36,7 +36,7 @@ from pathlib import Path
 # speaker embeddings only (voiceprints); diarization itself is Nemotron 3
 EMBEDDING_MODEL = "pyannote/speaker-diarization-community-1"
 MATCH_THRESHOLD = 0.55
-# a voice that is not on the invite needs this much: a walk-in can be named,
+# a voice that is not on the invite needs at least this much: a walk-in can be named,
 # while a merely similar voice stays numbered
 GUEST_THRESHOLD = 0.70
 # a cluster with less than this much speech (and under 8% of the busiest
@@ -544,7 +544,8 @@ def name_clusters(ordered, emb_by_label, voiceprints, threshold=MATCH_THRESHOLD,
     already-claimed name when it matches that voiceprint AND resembles the
     claiming cluster - the diarizer split one person, and the same-name merge
     in finalize folds the pieces back together. With `allowed` (the calendar
-    roster) any other voiceprint is a candidate only from GUEST_THRESHOLD."""
+    roster) any other voiceprint is a candidate only from GUEST_THRESHOLD, or
+    from `threshold` when that is stricter."""
     import numpy as np
 
     sims = []
@@ -638,14 +639,18 @@ def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed
             dur[lbl] += te - ts
     maxd = max(dur.values(), default=0.0)
     big = [lbl for lbl in ordered if dur[lbl] >= max(FRAGMENT_SEC, 0.08 * maxd)]
+    unfolded = set()  # close enough to fold, but their own voiceprint is closer
     for lbl in ordered:
         if lbl not in big and big:
             nearest = max(big, key=lambda b: cosine(emb_by_label[lbl], emb_by_label[b]))
             likeness = cosine(emb_by_label[lbl], emb_by_label[nearest])
             name, matched = named[lbl]
             own = cosine(emb_by_label[lbl], voiceprints[name]["embedding"]) if matched else 0.0
-            if likeness >= FOLD_COSINE and likeness >= own:
-                parent[find(lbl)] = find(nearest)
+            if likeness >= FOLD_COSINE:
+                if likeness >= own:
+                    parent[find(lbl)] = find(nearest)
+                else:
+                    unfolded.add(lbl)
 
     for i, a in enumerate(ordered):
         for b in ordered[i + 1:]:
@@ -656,7 +661,7 @@ def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed
                 # the chip takes the representative's embedding, which renaming
                 # enrolls: a scrap of speech must not stand for the speaker
                 x, y = find(a), find(b)
-                if x in big and y not in big:
+                if y in unfolded:
                     x, y = y, x
                 parent[x] = y
 

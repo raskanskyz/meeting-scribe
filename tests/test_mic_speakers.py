@@ -99,14 +99,15 @@ assert t.roster_allowed(["Yonatan Levi"], vps) == {"Yonatan"}
 assert t.roster_allowed(["Yonatan Levi"], vps, "Eran") == {"Yonatan", "Eran"}
 assert t.roster_allowed([], vps, "eran") == {"Eran"}
 
-# MES-113's approved plan, part known-voices-beyond-invite: an entry with no
-# address that is no known voice is a group, and lifts the limit
+# an invite entry with no address that is no known voice is a group, whose
+# members the calendar does not give, so it limits nobody
 assert t.roster_allowed(["dana@example.com", "Platform Team"], vps, "Eran") is None
 assert t.roster_allowed(["Dana Cohen"], vps) == {"Dana"}
 assert t.roster_allowed(["team@example.com"], vps) == set()
 
-# ...and with the captain's "strong match" answer, a voice off the invite is
-# named from 0.70 while an invited one keeps the threshold
+# a voice off the invite is named only on a strong match (0.70), so a walk-in
+# gets a name and a merely similar voice does not; an invited one keeps the
+# threshold
 def named(sim, allowed):
     voice = {"Dana": {"embedding": [sim, (1 - sim * sim) ** 0.5, 0.0, 0.0]}}
     return t.name_clusters(["S0"], {"S0": A}, voice, 0.55, allowed)["S0"]
