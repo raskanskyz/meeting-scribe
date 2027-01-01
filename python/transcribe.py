@@ -33,6 +33,8 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
+os.environ["PYANNOTE_METRICS_ENABLED"] = "0"
+
 # speaker embeddings only (voiceprints); diarization itself is Nemotron 3
 EMBEDDING_MODEL = "pyannote/speaker-diarization-community-1"
 MATCH_THRESHOLD = 0.55
