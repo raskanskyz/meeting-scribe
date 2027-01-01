@@ -16,12 +16,12 @@ ERAN, YONATAN, OTHER = np.eye(4)[0], np.eye(4)[1], np.eye(4)[2]
 VOICEPRINTS = {"Eran": {"embedding": list(ERAN)}, "Yonatan": {"embedding": list(YONATAN)}}
 
 
-def recording(segs, chips, meta):
+def recording(segs, chips, meta, voiceprints=VOICEPRINTS):
     d = Path(tempfile.mkdtemp())
     (d / "transcript.json").write_text(json.dumps(segs))
     (d / "speakers.json").write_text(json.dumps(chips))
     (d / "meta.json").write_text(json.dumps(meta))
-    (d / "voiceprints.json").write_text(json.dumps(VOICEPRINTS))
+    (d / "voiceprints.json").write_text(json.dumps(voiceprints))
     return d
 
 
@@ -91,6 +91,21 @@ assert "Polished wording." in (d / "transcript.md").read_text()
 d = recording([seg(0, 5, "Hello", "Me", "mic"), seg(5, 9, "Hi", "Speaker 1", "SPEAKER_00")],
               [chip("SPEAKER_00", "Speaker 1", OTHER)], {})
 assert run(d)["speakers"] == ["Eran", "Speaker 1"]
+
+# MES-113's approved plan, part owner-name-by-voice: neither mic voice reaches
+# the threshold, so the one closer to the owner's voiceprint takes the name,
+# though the other talks longer
+two_mic = ([seg(0, 60, "Longer.", "Speaker 1", "mic:S0"), seg(60, 90, "Shorter.", "Speaker 2", "mic:S1")],
+           [chip("mic:S0", "Speaker 1", ERAN), chip("mic:S1", "Speaker 2", YONATAN)],
+           {"title": "Room"})
+mine = {"Eran": {"embedding": [0.35, 0.5, 0.0, 0.79]}}  # 0.35 to S0, 0.50 to S1
+assert run(recording(*two_mic, mine))["speakers"] == ["Speaker 1", "Eran"]
+# a room mic is not the owner's: nobody takes the name by fallback
+d = recording(*two_mic, mine)
+out = t.reidentify(str(d), str(d / "voiceprints.json"), 0.55, "Eran", room_mic=True)
+assert out["speakers"] == ["Speaker 1", "Speaker 2"], out
+# with no saved voiceprint for the owner, the most speech still decides
+assert run(recording(*two_mic, {}))["speakers"] == ["Eran", "Speaker 1"]
 
 # a name typed by hand that no voiceprint reproduces is kept
 d = recording([seg(0, 60, "Hi", "Danielle", "SPEAKER_00")],

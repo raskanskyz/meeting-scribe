@@ -31,6 +31,29 @@ assert [s["cluster"] for s in kept] == ["mic:S0", "mic:S0", "mic:S1"]
 assert names == {"mic:S0": "Eran", "mic:S1": "Speaker 4"}, names  # finalize renumbers
 assert {c["cluster"]: c["name"] for c in chips} == names
 
+# MES-113's approved plan, part owner-name-by-voice: neither voice reaches the
+# threshold, so the one closer to the owner's voiceprint takes the name, though
+# the other talks longer
+mine = {"Eran": {"embedding": [0.35, 0.5, 0.0, 0.79]}}  # 0.35 to S0, 0.50 to S1
+_, names, chips = run(segs((0, 60), (60, 90)), voiceprints=mine)
+assert names == {"mic:S0": "Speaker 1", "mic:S1": "Eran"}, names
+assert {c["cluster"]: (c["name"], c["matched"]) for c in chips} == \
+    {"mic:S0": ("Speaker 1", False), "mic:S1": ("Eran", True)}, chips
+
+# a short fragment folded into a speaker does not take the name away from the
+# rest of that speaker, however close the fragment alone is to the owner
+frag = np.array([0.6, 0.0, 0.0, 0.8])  # same speaker as A
+fake_diarize([(0, 60, "S0"), (60, 90, "S1"), (90, 92, "S2")], ["S0", "S1", "S2"], [A, B, frag])
+_, names, _ = run(segs((0, 60), (60, 90), (90, 92)),
+                  voiceprints={"Eran": {"embedding": [0.1, 0.4, 0.55, 0.5]}})  # 0.47 to S1, 0.54 to S2
+assert names["mic:S0"] == names["mic:S2"] != "Eran" and names["mic:S1"] == "Eran", names
+
+fake_diarize([(0, 60, "S0"), (60, 90, "S1")], ["S0", "S1"], [A, B])
+
+# a room mic is not the owner's: nobody takes the name by fallback
+_, names, _ = run(segs((0, 60), (60, 90)), voiceprints=mine, owner=None)
+assert names == {"mic:S0": "Speaker 1", "mic:S1": "Speaker 2"}, names
+
 # the other voice matches an enrolled voiceprint -> named
 _, names, _ = run(segs((0, 30), (60, 90)), voiceprints={"Michael": {"embedding": list(B)}})
 assert names == {"mic:S0": "Eran", "mic:S1": "Michael"}, names
