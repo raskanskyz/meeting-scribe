@@ -584,6 +584,7 @@ PLACEHOLDER = re.compile(r"^Speaker \d+$")
 ECHO_COSINE = 0.8
 # a mic voice with at least this share of its speech echoing is the call itself
 ECHO_SHARE = 0.5
+OWNER_COSINE = 0.30
 
 
 def owner_fallback(unnamed, emb_of, talk_of, voiceprints, owner):
@@ -593,7 +594,9 @@ def owner_fallback(unnamed, emb_of, talk_of, voiceprints, owner):
     if not refs:
         # nothing to compare with: the owner sits closest to their own mic
         return max(unnamed, key=talk_of), "most speech"
-    return max(unnamed, key=lambda c: max(cosine(emb_of(c), r) for r in refs)), "closest voice"
+    likeness = {c: max(cosine(emb_of(c), r) for r in refs) for c in unnamed}
+    top = max(unnamed, key=likeness.get)
+    return (top if likeness[top] >= OWNER_COSINE else None), "closest voice"
 
 
 def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed,
@@ -706,8 +709,8 @@ def mic_speakers(path, segs, sys_segs, sys_emb, cache_dir, voiceprints, threshol
     Every surviving voice is named by voiceprint like any other speaker. The
     owner's own voice takes the owner's name by match; when no mic voice
     matches the owner, the unnamed voice closest to the owner's voiceprint
-    takes it, or with no such voiceprint the one with the most speech. A voice
-    that matches someone else's voiceprint keeps that name.
+    takes it if alike enough, or with no such voiceprint the one with the most
+    speech. A voice that matches someone else's voiceprint keeps that name.
     Returns (kept segs, cluster -> name, chips); tags kept segs' "cluster"."""
     turns, labels, embeddings = diarize_file(path, cache_dir)
     assign_clusters(segs, turns)
@@ -750,12 +753,13 @@ def mic_speakers(path, segs, sys_segs, sys_emb, cache_dir, voiceprints, threshol
             voice = {chip["name"]: chip["embedding"] for chip in chips}
             top, why = owner_fallback(unnamed, lambda c: voice[names[c]], talk.get,
                                       voiceprints, owner)
-            emit(type="log", message=f"mic: no voice matched {owner!r}; {top} ({why}) takes the name")
-            old = names[top]
-            names.update({c: owner for c, name in names.items() if name == old})
-            for chip in chips:
-                if chip["name"] == old:
-                    chip["name"], chip["matched"] = owner, True
+            if top is not None:
+                emit(type="log", message=f"mic: no voice matched {owner!r}; {top} ({why}) takes the name")
+                old = names[top]
+                names.update({c: owner for c, name in names.items() if name == old})
+                for chip in chips:
+                    if chip["name"] == old:
+                        chip["name"], chip["matched"] = owner, True
     chips = [c for c in chips if c["name"] in {names[k] for k in talk}]
     return kept, names, chips
 
@@ -1110,7 +1114,8 @@ def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MA
             if group and owner.casefold() not in names and unnamed:
                 voice = {c["cluster"]: c["embedding"] for c in group}
                 top, _ = owner_fallback(unnamed, voice.get, talk.get, voiceprints, owner)
-                new_name[top] = (owner, True)
+                if top is not None:
+                    new_name[top] = (owner, True)
 
     # identities: one per chip, else one per leftover label (call-audio fallbacks)
     ident = []

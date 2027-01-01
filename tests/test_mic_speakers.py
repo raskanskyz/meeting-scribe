@@ -52,6 +52,11 @@ assert names["mic:S0"] == names["mic:S2"] != "Eran" and names["mic:S1"] == "Eran
 
 fake_diarize([(0, 60, "S0"), (60, 90, "S1")], ["S0", "S1"], [A, B])
 
+for likeness, second in ((0.29, "Speaker 2"), (0.31, "Eran")):
+    weak = {"Eran": {"embedding": [0.1, likeness, 0.0, (0.99 - likeness ** 2) ** 0.5]}}
+    _, names, _ = run(segs((0, 60), (60, 90)), voiceprints=weak)
+    assert names == {"mic:S0": "Speaker 1", "mic:S1": second}, (likeness, names)
+
 # a room mic is not the owner's: nobody takes the name by fallback
 _, names, _ = run(segs((0, 60), (60, 90)), voiceprints=mine, owner=None)
 assert names == {"mic:S0": "Speaker 1", "mic:S1": "Speaker 2"}, names

@@ -100,6 +100,9 @@ two_mic = ([seg(0, 60, "Longer.", "Speaker 1", "mic:S0"), seg(60, 90, "Shorter."
            {"title": "Room"})
 mine = {"Eran": {"embedding": [0.35, 0.5, 0.0, 0.79]}}  # 0.35 to S0, 0.50 to S1
 assert run(recording(*two_mic, mine))["speakers"] == ["Speaker 1", "Eran"]
+for likeness, second in ((0.29, "Speaker 2"), (0.31, "Eran")):
+    weak = {"Eran": {"embedding": [0.1, likeness, 0.0, (0.99 - likeness ** 2) ** 0.5]}}
+    assert run(recording(*two_mic, weak))["speakers"] == ["Speaker 1", second], likeness
 # a room mic is not the owner's: nobody takes the name by fallback
 d = recording(*two_mic, mine)
 out = t.reidentify(str(d), str(d / "voiceprints.json"), 0.55, "Eran", room_mic=True)
