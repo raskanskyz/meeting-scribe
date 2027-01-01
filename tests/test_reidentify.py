@@ -107,8 +107,6 @@ assert out["speakers"] == ["Speaker 1", "Speaker 2"], out
 # with no saved voiceprint for the owner, the most speech still decides
 assert run(recording(*two_mic, {}))["speakers"] == ["Eran", "Speaker 1"]
 
-# re-identify holds the same limits: a group on the invite lifts them; without
-# one, a voice off the invite needs 0.70
 def reidentified(invitees, sim):
     d = recording([seg(0, 60, "Hi", "Speaker 1", "SPEAKER_00")],
                   [chip("SPEAKER_00", "Speaker 1", OTHER)], {"invitees": invitees},
@@ -120,21 +118,16 @@ assert reidentified(["dana@example.com"], 0.69) == ["Speaker 1"]
 assert reidentified(["dana@example.com"], 0.71) == ["Noa"]
 assert reidentified(["dana@example.com", "Platform Team"], 0.56) == ["Noa"]
 
-# a name the user typed stays, even when a voice now eligible matches it better,
-# and its voiceprint is not handed to another, unlike voice
 typed = dict(chip("SPEAKER_00", "Alex", OTHER, True), typed=True)
 jordan = {"Jordan": {"embedding": list(OTHER)}, "Alex": {"embedding": list(ERAN)},
           "Noa": {"embedding": list(YONATAN)}}
 for invitees in (["dana@example.com"], ["Platform Team"]):
-    # the third voice gets a name, so the files are rewritten and the mark has
-    # to survive the save
     d = recording([seg(0, 60, "Hi", "Alex", "SPEAKER_00"), seg(60, 90, "Yes", "Speaker 1", "SPEAKER_01"),
                    seg(90, 99, "No", "Speaker 2", "SPEAKER_02")],
                   [typed, chip("SPEAKER_01", "Speaker 1", ERAN), chip("SPEAKER_02", "Speaker 2", YONATAN)],
                   {"invitees": invitees}, jordan)
     assert run(d, owner=None) == {"changed": True, "speakers": ["Alex", "Speaker 1", "Noa"]}
     assert json.loads((d / "speakers.json").read_text())[0]["typed"] is True
-# a label saved without that mark may be automatic, so the better match replaces it
 d = recording([seg(0, 60, "Hi", "Alex", "SPEAKER_00")], [chip("SPEAKER_00", "Alex", OTHER, True)],
               {"invitees": ["Platform Team"]}, jordan)
 assert run(d)["speakers"] == ["Jordan"]

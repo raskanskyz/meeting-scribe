@@ -36,8 +36,6 @@ from pathlib import Path
 # speaker embeddings only (voiceprints); diarization itself is Nemotron 3
 EMBEDDING_MODEL = "pyannote/speaker-diarization-community-1"
 MATCH_THRESHOLD = 0.55
-# a voice that is not on the invite needs at least this much: a walk-in can be named,
-# while a merely similar voice stays numbered
 GUEST_THRESHOLD = 0.70
 # a cluster with less than this much speech (and under 8% of the busiest
 # speaker) is treated as an over-segmentation fragment, not a real attendee
@@ -497,8 +495,7 @@ class DiarizeJob:
 
 
 def roster_allowed(invitees, voiceprints, owner=None):
-    """Voiceprint names linked to the calendar roster, or None when a group is
-    invited and the roster therefore cannot say who attends.
+    """Voiceprint names linked to the calendar roster.
 
     Invitees are full names or emails ("Alice Smith", "alice@example.com",
     "mailto:bob@example.com"); voiceprints are enrolled under short transcript-style
@@ -506,10 +503,7 @@ def roster_allowed(invitees, voiceprints, owner=None):
     prefix match in either direction: work emails are often <first><lastinitial>
     ("alices", "carolj"), so the enrolled first name is a prefix of the email token;
     conversely a short handle ("dan") is a prefix of the label ("Daniel").
-    The 3-char floor keeps initials/noise from linking. A voiceprint that links
-    to nobody on the roster is a guest (see name_clusters). An entry with no
-    address that links to no voiceprint is taken for a group: the calendar gives
-    a group's name, not its members. Bias is deliberately
+    The 3-char floor keeps initials/noise from linking. Bias is deliberately
     toward inclusion - the acoustic threshold still decides the actual name, so
     a slightly permissive roster only widens candidates, never mislabels.
     The owner (whose machine recorded this) is always allowed: invitee lists
@@ -544,11 +538,7 @@ def name_clusters(ordered, emb_by_label, voiceprints, threshold=MATCH_THRESHOLD,
     cluster just by appearing earlier. A leftover cluster may then reuse an
     already-claimed name when it matches that voiceprint AND resembles the
     claiming cluster - the diarizer split one person, and the same-name merge
-    in finalize folds the pieces back together. With `allowed` (the calendar
-    roster) any other voiceprint is a candidate only from GUEST_THRESHOLD, or
-    from `threshold` when that is stricter. `typed` (cluster -> name) holds the
-    names the user typed: no match replaces them, and each claims its
-    voiceprint first."""
+    in finalize folds the pieces back together."""
     import numpy as np
 
     sims = []
@@ -636,17 +626,15 @@ def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed
     # fold tiny fragment clusters (diarizer over-splits, and the scraps
     # then false-match a random voiceprint) into the acoustically nearest
     # substantial cluster - but only when they clearly resemble it, so a
-    # genuinely brief speaker isn't swallowed. One that sounds more like the
-    # voiceprint it matched than like that cluster is someone else: folding it
-    # would also hand its name to a larger voice no voiceprint matched
+    # genuinely brief speaker isn't swallowed
     dur = {lbl: 0.0 for lbl in ordered}
     for ts, te, lbl in turns:
         if lbl in dur:
             dur[lbl] += te - ts
     maxd = max(dur.values(), default=0.0)
     big = [lbl for lbl in ordered if dur[lbl] >= max(FRAGMENT_SEC, 0.08 * maxd)]
-    into = {}  # short voice -> the cluster it resembles enough to fold into
-    keeps = set()  # short voices closer to their own voiceprint
+    into = {}
+    keeps = set()
     for lbl in ordered:
         if lbl not in big and big:
             nearest = max(big, key=lambda b: cosine(emb_by_label[lbl], emb_by_label[b]))
@@ -657,10 +645,6 @@ def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed
                 if matched and cosine(emb_by_label[lbl], voiceprints[name]["embedding"]) > likeness:
                     keeps.add(lbl)
     own_voice = {named[lbl][0].lower() for lbl in keeps}
-    # another short voice of such a name must not lead the same-name merge to a
-    # larger voice. It still folds into one that matched a different name, and
-    # then leaves its own name out of that merge; otherwise it stays out, since
-    # folding would hand the name over
     unfolded, renamed = set(), set()
     for lbl, nearest in into.items():
         name, matched = named[lbl]
@@ -679,8 +663,6 @@ def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed
             same_name = na and nb and na.strip().lower() == nb.strip().lower() \
                 and not renamed & {a, b}
             if same_name:
-                # the chip takes the representative's embedding, which renaming
-                # enrolls: a scrap of speech must not stand for the speaker
                 x, y = find(a), find(b)
                 if y in unfolded and x in big:
                     x, y = y, x
@@ -1072,9 +1054,9 @@ def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MA
     """Re-run speaker naming for a saved recording from the embeddings in speakers.json.
 
     Uses today's voiceprints and owner setting, and the meeting's invitees plus the
-    owner as the roster, with the same limits as finalize. No audio is read:
-    only the speaker fields of transcript.json, transcript.md and meta.json (plus
-    speakers.json's chips) change, so polish edits to the text stay. Returns {"changed", "speakers"}."""
+    owner as the roster. No audio is read: only the speaker fields of
+    transcript.json, transcript.md and meta.json (plus speakers.json's chips)
+    change, so polish edits to the text stay. Returns {"changed", "speakers"}."""
     rec = Path(rec_dir)
     segs = json.loads((rec / "transcript.json").read_text())
     chips_path, meta_path = rec / "speakers.json", rec / "meta.json"

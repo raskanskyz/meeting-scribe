@@ -99,15 +99,10 @@ assert t.roster_allowed(["Yonatan Levi"], vps) == {"Yonatan"}
 assert t.roster_allowed(["Yonatan Levi"], vps, "Eran") == {"Yonatan", "Eran"}
 assert t.roster_allowed([], vps, "eran") == {"Eran"}
 
-# an invite entry with no address that is no known voice is a group, whose
-# members the calendar does not give, so it limits nobody
 assert t.roster_allowed(["dana@example.com", "Platform Team"], vps, "Eran") is None
 assert t.roster_allowed(["Dana Cohen"], vps) == {"Dana"}
 assert t.roster_allowed(["team@example.com"], vps) == set()
 
-# a voice off the invite is named only on a strong match (0.70), so a walk-in
-# gets a name and a merely similar voice does not; an invited one keeps the
-# threshold
 def named(sim, allowed):
     voice = {"Dana": {"embedding": [sim, (1 - sim * sim) ** 0.5, 0.0, 0.0]}}
     return t.name_clusters(["S0"], {"S0": A}, voice, 0.55, allowed)["S0"]
@@ -119,8 +114,6 @@ assert named(0.56, {"Dana"}) == ("Dana", True)
 assert named(0.56, None) == ("Dana", True)
 
 
-# ...and a short voice closer to its own voiceprint (0.80) than to the voice it
-# resembles (0.60) keeps its name, and leaves the larger voice unnamed
 def identify(turns, embs, voiceprints):
     return t.identify_speakers(turns, [f"S{i}" for i in range(len(embs))], np.stack(embs),
                                voiceprints, 0.55, None)
@@ -130,38 +123,29 @@ short = np.array([0.6, 0.8, 0.0, 0.0])
 dana = {"Dana": {"embedding": [0.0, 1.0, 0.0, 0.0]}}
 names, _ = identify([(0, 300, "S0"), (300, 310, "S1")], [A, short], dana)
 assert names == {"S0": "Speaker 1", "S1": "Dana"}, names
-# closer to the larger voice (0.95) than to its voiceprint: one speaker still
 names, _ = identify([(0, 300, "S0"), (300, 310, "S1")],
                     [A, np.array([0.95, 0.312, 0.0, 0.0])],
-                    {"Dana": {"embedding": [0.5, 0.866, 0.0, 0.0]}})  # 0.75 to S1
+                    {"Dana": {"embedding": [0.5, 0.866, 0.0, 0.0]}})
 assert names == {"S0": "Dana", "S1": "Dana"}, names
-# a scrap that keeps the speaker's own name joins them without replacing the
-# voice data that renaming enrolls
 big, scrap = np.array([0.6, 0.8, 0.0, 0.0]), np.array([0.9, 0.0, 0.436, 0.0])
 names, chips = identify([(0, 300, "S0"), (300, 310, "S1")], [big, scrap],
-                        {"Dana": {"embedding": list(A)}})  # 0.60 and 0.90, 0.54 apart
+                        {"Dana": {"embedding": list(A)}})
 assert names == {"S0": "Dana", "S1": "Dana"}, names
 assert [c["embedding"] for c in chips] == [list(big)], chips
 
-# a second short voice of that name, closer to the larger voice (0.80) than to
-# the voiceprint (0.60), does not carry the name over to it either
 names, _ = identify([(0, 300, "S0"), (300, 310, "S1"), (310, 320, "S2")],
                     [A, short, np.array([0.8, 0.6, 0.0, 0.0])], dana)
 assert names == {"S0": "Speaker 1", "S1": "Dana", "S2": "Dana"}, names
-# ...while one closer to another named speaker (0.80) than to that voiceprint
-# (0.60) stays with that speaker, and does not join the two
 names, _ = identify([(0, 300, "S0"), (300, 310, "S1"), (310, 320, "S2")],
                     [A, short, np.array([0.8, 0.6, 0.0, 0.0])],
-                    {**dana, "Noa": {"embedding": [0.7, 0.0, 0.714, 0.0]}})  # 0.56 to S2
+                    {**dana, "Noa": {"embedding": [0.7, 0.0, 0.714, 0.0]}})
 assert names == {"S0": "Noa", "S1": "Dana", "S2": "Noa"}, names
-# between two short voices the merge picks as it did: the later one stands
 _, chips = identify([(0, 5, "S0"), (5, 15, "S1"), (15, 315, "S2")],
                     [np.array([0.0, 0.0, 1.0, 0.0]), np.array([0.9, 0.0, 0.436, 0.0]), big],
                     {"Dana": {"embedding": [0.6, 0.0, 0.8, 0.0]}})
 assert [c["embedding"] for c in chips if c["name"] == "Dana"] == [[0.9, 0.0, 0.436, 0.0]], chips
 
 
-# the same limits reach the files a transcription writes
 def finalized(invitees, sim):
     rec = Path(tempfile.mkdtemp())
     (rec / "meta.json").write_text(json.dumps({"invitees": invitees}))

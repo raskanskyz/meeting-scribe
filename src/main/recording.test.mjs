@@ -301,8 +301,6 @@ test("the recordings list names the track behind a whole-track stand-in", async 
   assert.deepEqual(listed.rosterTracks, { "Speaker 1": "mic" });
 });
 
-// The typed mark protects a name from a better match. Without it Re-identify
-// still keeps a name when nothing matches, but a match replaces it.
 test("renaming a speaker marks the name as typed, and a numbered label is not one", async (t) => {
   const app = recordingApp(t, "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx");
   const id = "2026-12-24T11-00-00";
