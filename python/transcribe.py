@@ -38,6 +38,7 @@ os.environ["PYANNOTE_METRICS_ENABLED"] = "0"
 # speaker embeddings only (voiceprints); diarization itself is Nemotron 3
 EMBEDDING_MODEL = "pyannote/speaker-diarization-community-1"
 MATCH_THRESHOLD = 0.55
+GUEST_THRESHOLD = 0.70
 # a cluster with less than this much speech (and under 8% of the busiest
 # speaker) is treated as an over-segmentation fragment, not a real attendee
 FRAGMENT_SEC = 15.0
@@ -504,33 +505,34 @@ def roster_allowed(invitees, voiceprints, owner=None):
     prefix match in either direction: work emails are often <first><lastinitial>
     ("alices", "carolj"), so the enrolled first name is a prefix of the email token;
     conversely a short handle ("dan") is a prefix of the label ("Daniel").
-    The 3-char floor keeps initials/noise from linking. A voiceprint that links
-    to nobody on the roster is excluded from matching. Bias is deliberately
+    The 3-char floor keeps initials/noise from linking. Bias is deliberately
     toward inclusion - the acoustic threshold still decides the actual name, so
     a slightly permissive roster only widens candidates, never mislabels.
     The owner (whose machine recorded this) is always allowed: invitee lists
     built from calendar links can leave the organiser's own entry out."""
-    tokens = set()
-    for inv in invitees:
-        local = str(inv).casefold().split("@", 1)[0]
+    def links(name, entry):
+        local = entry.casefold().split("@", 1)[0]
         for sep in "._-:+":
             local = local.replace(sep, " ")
-        tokens.update(t for t in local.split() if t)
-
-    def links(name):
         v = name.casefold().strip()
-        for t in tokens:
-            if v == t or (min(len(v), len(t)) >= 3 and (t.startswith(v) or v.startswith(t))):
-                return True
-        return False
+        return any(
+            v == t or (min(len(v), len(t)) >= 3 and (t.startswith(v) or v.startswith(t)))
+            for t in local.split()
+        )
 
-    allowed = {n for n in voiceprints if links(n)}
+    allowed = set()
+    for inv in map(str, invitees):
+        linked = {n for n in voiceprints if links(n, inv)}
+        if not linked and "@" not in inv:
+            return None
+        allowed |= linked
     if owner:
         allowed |= {n for n in voiceprints if n.casefold() == owner.casefold()}
     return allowed
 
 
-def name_clusters(ordered, emb_by_label, voiceprints, threshold=MATCH_THRESHOLD, allowed=None):
+def name_clusters(ordered, emb_by_label, voiceprints, threshold=MATCH_THRESHOLD, allowed=None,
+                  typed=None):
     """Match cluster centroids against enrolled voiceprints; unknowns get Speaker N.
 
     Pairs are claimed best-similarity-first (one cluster per name), so an
@@ -538,9 +540,7 @@ def name_clusters(ordered, emb_by_label, voiceprints, threshold=MATCH_THRESHOLD,
     cluster just by appearing earlier. A leftover cluster may then reuse an
     already-claimed name when it matches that voiceprint AND resembles the
     claiming cluster - the diarizer split one person, and the same-name merge
-    in finalize folds the pieces back together. With `allowed` (the calendar
-    roster) only those voiceprints are candidates, so a cluster can never be
-    named as someone absent from the meeting."""
+    in finalize folds the pieces back together."""
     import numpy as np
 
     sims = []
@@ -549,18 +549,20 @@ def name_clusters(ordered, emb_by_label, voiceprints, threshold=MATCH_THRESHOLD,
         if not np.isfinite(emb).all():
             continue
         for name, entry in voiceprints.items():
-            if allowed is not None and name not in allowed:
-                continue
             ref = np.asarray(entry.get("embedding", []), dtype=float)
             if ref.shape != emb.shape:
                 continue
             denom = float(np.linalg.norm(emb) * np.linalg.norm(ref)) or 1.0
             sim = float(np.dot(emb, ref) / denom)
-            if sim >= threshold:
+            invited = allowed is None or name in allowed
+            if sim >= (threshold if invited else max(threshold, GUEST_THRESHOLD)):
                 sims.append((sim, lbl, name))
     sims.sort(key=lambda s: -s[0])
 
     names, claimed = {}, {}
+    for lbl, own in (typed or {}).items():
+        names[lbl] = (own, True)
+        claimed.update({name: lbl for name in voiceprints if name.casefold() == own.casefold()})
     for _sim, lbl, name in sims:
         if lbl in names or name in claimed:
             continue
@@ -584,6 +586,7 @@ PLACEHOLDER = re.compile(r"^Speaker \d+$")
 ECHO_COSINE = 0.8
 # a mic voice with at least this share of its speech echoing is the call itself
 ECHO_SHARE = 0.5
+OWNER_COSINE = 0.30
 
 
 def owner_fallback(unnamed, emb_of, talk_of, voiceprints, owner):
@@ -593,7 +596,9 @@ def owner_fallback(unnamed, emb_of, talk_of, voiceprints, owner):
     if not refs:
         # nothing to compare with: the owner sits closest to their own mic
         return max(unnamed, key=talk_of), "most speech"
-    return max(unnamed, key=lambda c: max(cosine(emb_of(c), r) for r in refs)), "closest voice"
+    likeness = {c: max(cosine(emb_of(c), r) for r in refs) for c in unnamed}
+    top = max(unnamed, key=likeness.get)
+    return (top if likeness[top] >= OWNER_COSINE else None), "closest voice"
 
 
 def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed,
@@ -633,19 +638,40 @@ def identify_speakers(turns, labels, embeddings, voiceprints, threshold, allowed
             dur[lbl] += te - ts
     maxd = max(dur.values(), default=0.0)
     big = [lbl for lbl in ordered if dur[lbl] >= max(FRAGMENT_SEC, 0.08 * maxd)]
+    into = {}
+    keeps = set()
     for lbl in ordered:
         if lbl not in big and big:
             nearest = max(big, key=lambda b: cosine(emb_by_label[lbl], emb_by_label[b]))
-            if cosine(emb_by_label[lbl], emb_by_label[nearest]) >= FOLD_COSINE:
-                parent[find(lbl)] = find(nearest)
+            likeness = cosine(emb_by_label[lbl], emb_by_label[nearest])
+            if likeness >= FOLD_COSINE:
+                into[lbl] = nearest
+                name, matched = named[lbl]
+                if matched and cosine(emb_by_label[lbl], voiceprints[name]["embedding"]) > likeness:
+                    keeps.add(lbl)
+    own_voice = {named[lbl][0].lower() for lbl in keeps}
+    unfolded, renamed = set(), set()
+    for lbl, nearest in into.items():
+        name, matched = named[lbl]
+        if matched and name.lower() in own_voice:
+            other, known = named[nearest]
+            if lbl in keeps or not known or other.lower() == name.lower():
+                unfolded.add(lbl)
+                continue
+            renamed.add(lbl)
+        parent[find(lbl)] = find(nearest)
 
     for i, a in enumerate(ordered):
         for b in ordered[i + 1:]:
             na = named[a][0] if named[a][1] else None
             nb = named[b][0] if named[b][1] else None
-            same_name = na and nb and na.strip().lower() == nb.strip().lower()
+            same_name = na and nb and na.strip().lower() == nb.strip().lower() \
+                and not renamed & {a, b}
             if same_name:
-                parent[find(a)] = find(b)
+                x, y = find(a), find(b)
+                if y in unfolded and x in big:
+                    x, y = y, x
+                parent[x] = y
 
     # one representative per identity; prefer a voiceprint name over a
     # "Speaker N" placeholder
@@ -685,8 +711,8 @@ def mic_speakers(path, segs, sys_segs, sys_emb, cache_dir, voiceprints, threshol
     Every surviving voice is named by voiceprint like any other speaker. The
     owner's own voice takes the owner's name by match; when no mic voice
     matches the owner, the unnamed voice closest to the owner's voiceprint
-    takes it, or with no such voiceprint the one with the most speech. A voice
-    that matches someone else's voiceprint keeps that name.
+    takes it if alike enough, or with no such voiceprint the one with the most
+    speech. A voice that matches someone else's voiceprint keeps that name.
     Returns (kept segs, cluster -> name, chips); tags kept segs' "cluster"."""
     turns, labels, embeddings = diarize_file(path, cache_dir)
     assign_clusters(segs, turns)
@@ -729,12 +755,13 @@ def mic_speakers(path, segs, sys_segs, sys_emb, cache_dir, voiceprints, threshol
             voice = {chip["name"]: chip["embedding"] for chip in chips}
             top, why = owner_fallback(unnamed, lambda c: voice[names[c]], talk.get,
                                       voiceprints, owner)
-            emit(type="log", message=f"mic: no voice matched {owner!r}; {top} ({why}) takes the name")
-            old = names[top]
-            names.update({c: owner for c, name in names.items() if name == old})
-            for chip in chips:
-                if chip["name"] == old:
-                    chip["name"], chip["matched"] = owner, True
+            if top is not None:
+                emit(type="log", message=f"mic: no voice matched {owner!r}; {top} ({why}) takes the name")
+                old = names[top]
+                names.update({c: owner for c, name in names.items() if name == old})
+                for chip in chips:
+                    if chip["name"] == old:
+                        chip["name"], chip["matched"] = owner, True
     chips = [c for c in chips if c["name"] in {names[k] for k in talk}]
     return kept, names, chips
 
@@ -927,15 +954,13 @@ def finalize(rec_dir: str, by_track, tracks, diarize_cache, voiceprints_path,
                     voiceprints = json.loads(Path(voiceprints_path).read_text())
                 except Exception:
                     pass
-            # the calendar roster, when present, is the source of truth for who
-            # could be in this meeting - never match a voiceprint outside it
             allowed, invitees = None, meta.get("invitees") or []
             if invitees and voiceprints:
                 allowed = roster_allowed(invitees, voiceprints, owner)
-                emit(type="log", message=(
-                    f"roster: matching restricted to {sorted(allowed) or 'nobody'}"
-                    f" ({len(invitees)} calendar invitees)"
-                ))
+                limit = "a group is invited, so every saved voice may match" if allowed is None else (
+                    f"{sorted(allowed) or 'nobody'} match at {match_threshold},"
+                    f" others from {max(match_threshold, GUEST_THRESHOLD)}")
+                emit(type="log", message=f"roster: {limit} ({len(invitees)} calendar invitees)")
             assign_clusters(by_track[diar_track], turns)
             cluster_names, speakers_out = identify_speakers(
                 turns, labels, embeddings, voiceprints, match_threshold, allowed)
@@ -1076,7 +1101,8 @@ def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MA
                  and c["cluster"].startswith("mic:") == want_mic and c.get("embedding")]
         named = name_clusters([c["cluster"] for c in group],
                               {c["cluster"]: c["embedding"] for c in group},
-                              voiceprints, threshold, allowed)
+                              voiceprints, threshold, allowed,
+                              {c["cluster"]: c["name"] for c in group if c.get("typed")})
         for c in group:
             name, matched = named[c["cluster"]]
             # a hand-typed name the voiceprints no longer reproduce stays
@@ -1090,7 +1116,8 @@ def reidentify(rec_dir: str, voiceprints_path: str | None, threshold: float = MA
             if group and owner.casefold() not in names and unnamed:
                 voice = {c["cluster"]: c["embedding"] for c in group}
                 top, _ = owner_fallback(unnamed, voice.get, talk.get, voiceprints, owner)
-                new_name[top] = (owner, True)
+                if top is not None:
+                    new_name[top] = (owner, True)
 
     # identities: one per chip, else one per leftover label (call-audio fallbacks)
     ident = []

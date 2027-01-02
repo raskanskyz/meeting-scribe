@@ -6,6 +6,7 @@ export interface SpeakerRecord {
   cluster: string
   name: string
   matched: boolean
+  typed?: boolean
   embedding: number[]
 }
 

@@ -1,5 +1,7 @@
 """Mic-track echo drop + speaker split. Run: uv run --with numpy python tests/test_mic_speakers.py"""
+import json
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -50,6 +52,11 @@ assert names["mic:S0"] == names["mic:S2"] != "Eran" and names["mic:S1"] == "Eran
 
 fake_diarize([(0, 60, "S0"), (60, 90, "S1")], ["S0", "S1"], [A, B])
 
+for likeness, second in ((0.29, "Speaker 2"), (0.31, "Eran")):
+    weak = {"Eran": {"embedding": [0.1, likeness, 0.0, (0.99 - likeness ** 2) ** 0.5]}}
+    _, names, _ = run(segs((0, 60), (60, 90)), voiceprints=weak)
+    assert names == {"mic:S0": "Speaker 1", "mic:S1": second}, (likeness, names)
+
 # a room mic is not the owner's: nobody takes the name by fallback
 _, names, _ = run(segs((0, 60), (60, 90)), voiceprints=mine, owner=None)
 assert names == {"mic:S0": "Speaker 1", "mic:S1": "Speaker 2"}, names
@@ -96,5 +103,67 @@ vps = {"Eran": {}, "Yonatan": {}, "Dana": {}}
 assert t.roster_allowed(["Yonatan Levi"], vps) == {"Yonatan"}
 assert t.roster_allowed(["Yonatan Levi"], vps, "Eran") == {"Yonatan", "Eran"}
 assert t.roster_allowed([], vps, "eran") == {"Eran"}
+
+assert t.roster_allowed(["dana@example.com", "Platform Team"], vps, "Eran") is None
+assert t.roster_allowed(["Dana Cohen"], vps) == {"Dana"}
+assert t.roster_allowed(["team@example.com"], vps) == set()
+
+def named(sim, allowed):
+    voice = {"Dana": {"embedding": [sim, (1 - sim * sim) ** 0.5, 0.0, 0.0]}}
+    return t.name_clusters(["S0"], {"S0": A}, voice, 0.55, allowed)["S0"]
+
+
+assert named(0.69, set()) == ("Speaker 1", False)
+assert named(0.71, set()) == ("Dana", True)
+assert named(0.56, {"Dana"}) == ("Dana", True)
+assert named(0.56, None) == ("Dana", True)
+
+
+def identify(turns, embs, voiceprints):
+    return t.identify_speakers(turns, [f"S{i}" for i in range(len(embs))], np.stack(embs),
+                               voiceprints, 0.55, None)
+
+
+short = np.array([0.6, 0.8, 0.0, 0.0])
+dana = {"Dana": {"embedding": [0.0, 1.0, 0.0, 0.0]}}
+names, _ = identify([(0, 300, "S0"), (300, 310, "S1")], [A, short], dana)
+assert names == {"S0": "Speaker 1", "S1": "Dana"}, names
+names, _ = identify([(0, 300, "S0"), (300, 310, "S1")],
+                    [A, np.array([0.95, 0.312, 0.0, 0.0])],
+                    {"Dana": {"embedding": [0.5, 0.866, 0.0, 0.0]}})
+assert names == {"S0": "Dana", "S1": "Dana"}, names
+big, scrap = np.array([0.6, 0.8, 0.0, 0.0]), np.array([0.9, 0.0, 0.436, 0.0])
+names, chips = identify([(0, 300, "S0"), (300, 310, "S1")], [big, scrap],
+                        {"Dana": {"embedding": list(A)}})
+assert names == {"S0": "Dana", "S1": "Dana"}, names
+assert [c["embedding"] for c in chips] == [list(big)], chips
+
+names, _ = identify([(0, 300, "S0"), (300, 310, "S1"), (310, 320, "S2")],
+                    [A, short, np.array([0.8, 0.6, 0.0, 0.0])], dana)
+assert names == {"S0": "Speaker 1", "S1": "Dana", "S2": "Dana"}, names
+names, _ = identify([(0, 300, "S0"), (300, 310, "S1"), (310, 320, "S2")],
+                    [A, short, np.array([0.8, 0.6, 0.0, 0.0])],
+                    {**dana, "Noa": {"embedding": [0.7, 0.0, 0.714, 0.0]}})
+assert names == {"S0": "Noa", "S1": "Dana", "S2": "Noa"}, names
+_, chips = identify([(0, 5, "S0"), (5, 15, "S1"), (15, 315, "S2")],
+                    [np.array([0.0, 0.0, 1.0, 0.0]), np.array([0.9, 0.0, 0.436, 0.0]), big],
+                    {"Dana": {"embedding": [0.6, 0.0, 0.8, 0.0]}})
+assert [c["embedding"] for c in chips if c["name"] == "Dana"] == [[0.9, 0.0, 0.436, 0.0]], chips
+
+
+def finalized(invitees, sim):
+    rec = Path(tempfile.mkdtemp())
+    (rec / "meta.json").write_text(json.dumps({"invitees": invitees}))
+    (rec / "voiceprints.json").write_text(json.dumps(
+        {"Noa": {"embedding": [sim, (1 - sim * sim) ** 0.5, 0.0, 0.0]}}))
+    fake_diarize([(0, 60, "S0")], ["S0"], [A])
+    t.finalize(str(rec), {"system": segs((0, 60))}, {"system": (rec / "system.webm", "x")},
+               "cache", str(rec / "voiceprints.json"), 0.55, owner="Eran")
+    return [s["speaker"] for s in json.loads((rec / "transcript.json").read_text())]
+
+
+assert finalized(["dana@example.com"], 0.69) == ["Speaker 1"]
+assert finalized(["dana@example.com"], 0.71) == ["Noa"]
+assert finalized(["dana@example.com", "Platform Team"], 0.56) == ["Noa"]
 
 print("ok")

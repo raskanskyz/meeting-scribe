@@ -301,6 +301,21 @@ test("the recordings list names the track behind a whole-track stand-in", async 
   assert.deepEqual(listed.rosterTracks, { "Speaker 1": "mic" });
 });
 
+test("renaming a speaker marks the name as typed, and a numbered label is not one", async (t) => {
+  const app = recordingApp(t, "mlx-community/ivrit-ai-whisper-large-v3-turbo-mlx");
+  const id = "2026-12-24T11-00-00";
+  const dir = path.join(app.recordingsDir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "speakers.json"), JSON.stringify([
+    { cluster: "SPEAKER_00", name: "Speaker 1", matched: false, embedding: [] },
+  ]));
+  const saved = () => JSON.parse(fs.readFileSync(path.join(dir, "speakers.json"), "utf8"))[0];
+  await app.invoke("speakers:rename", id, "SPEAKER_00", "Jordan Lee");
+  assert.equal(saved().typed, true);
+  await app.invoke("speakers:rename", id, "SPEAKER_00", "Speaker 2");
+  assert.equal(saved().typed, false);
+});
+
 // Source: task "Import outside audio as a Meeting Scribe recording" - audio the
 // Mac did not capture must never label unmatched mic speech with the owner's
 // name, while naming by voice (MES-24) stays on for it.

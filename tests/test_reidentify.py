@@ -100,12 +100,40 @@ two_mic = ([seg(0, 60, "Longer.", "Speaker 1", "mic:S0"), seg(60, 90, "Shorter."
            {"title": "Room"})
 mine = {"Eran": {"embedding": [0.35, 0.5, 0.0, 0.79]}}  # 0.35 to S0, 0.50 to S1
 assert run(recording(*two_mic, mine))["speakers"] == ["Speaker 1", "Eran"]
+for likeness, second in ((0.29, "Speaker 2"), (0.31, "Eran")):
+    weak = {"Eran": {"embedding": [0.1, likeness, 0.0, (0.99 - likeness ** 2) ** 0.5]}}
+    assert run(recording(*two_mic, weak))["speakers"] == ["Speaker 1", second], likeness
 # a room mic is not the owner's: nobody takes the name by fallback
 d = recording(*two_mic, mine)
 out = t.reidentify(str(d), str(d / "voiceprints.json"), 0.55, "Eran", room_mic=True)
 assert out["speakers"] == ["Speaker 1", "Speaker 2"], out
 # with no saved voiceprint for the owner, the most speech still decides
 assert run(recording(*two_mic, {}))["speakers"] == ["Eran", "Speaker 1"]
+
+def reidentified(invitees, sim):
+    d = recording([seg(0, 60, "Hi", "Speaker 1", "SPEAKER_00")],
+                  [chip("SPEAKER_00", "Speaker 1", OTHER)], {"invitees": invitees},
+                  {"Noa": {"embedding": [0.0, 0.0, sim, (1 - sim * sim) ** 0.5]}})
+    return run(d)["speakers"]
+
+
+assert reidentified(["dana@example.com"], 0.69) == ["Speaker 1"]
+assert reidentified(["dana@example.com"], 0.71) == ["Noa"]
+assert reidentified(["dana@example.com", "Platform Team"], 0.56) == ["Noa"]
+
+typed = dict(chip("SPEAKER_00", "Alex", OTHER, True), typed=True)
+jordan = {"Jordan": {"embedding": list(OTHER)}, "Alex": {"embedding": list(ERAN)},
+          "Noa": {"embedding": list(YONATAN)}}
+for invitees in (["dana@example.com"], ["Platform Team"]):
+    d = recording([seg(0, 60, "Hi", "Alex", "SPEAKER_00"), seg(60, 90, "Yes", "Speaker 1", "SPEAKER_01"),
+                   seg(90, 99, "No", "Speaker 2", "SPEAKER_02")],
+                  [typed, chip("SPEAKER_01", "Speaker 1", ERAN), chip("SPEAKER_02", "Speaker 2", YONATAN)],
+                  {"invitees": invitees}, jordan)
+    assert run(d, owner=None) == {"changed": True, "speakers": ["Alex", "Speaker 1", "Noa"]}
+    assert json.loads((d / "speakers.json").read_text())[0]["typed"] is True
+d = recording([seg(0, 60, "Hi", "Alex", "SPEAKER_00")], [chip("SPEAKER_00", "Alex", OTHER, True)],
+              {"invitees": ["Platform Team"]}, jordan)
+assert run(d)["speakers"] == ["Jordan"]
 
 # a name typed by hand that no voiceprint reproduces is kept
 d = recording([seg(0, 60, "Hi", "Danielle", "SPEAKER_00")],

@@ -1334,8 +1334,10 @@ export function registerIpc(win: BrowserWindow): void {
       const sameName = (a: string, b: string) =>
         a.toLowerCase() === b.toLowerCase();
 
+      const placeholder = /^speaker[\s_]*\d+$/i.test(name);
       sp.name = name;
       sp.matched = true;
+      sp.typed = !placeholder;
       for (const s of list)
         if (s !== sp && sameName(s.name, name)) s.name = name;
       await fsp.writeFile(
@@ -1346,7 +1348,7 @@ export function registerIpc(win: BrowserWindow): void {
       // enroll (or reinforce) this voice under the given name so future
       // recordings auto-match it; default-looking labels would poison the
       // registry (renaming a chip without editing it counts as a rename)
-      if (sp.embedding?.length && !/^speaker[\s_]*\d+$/i.test(name)) {
+      if (sp.embedding?.length && !placeholder) {
         // re-key an existing voice to the new casing rather than enrolling a
         // second voiceprint for the same person
         const prev = Object.keys(reg).find((k) => sameName(k, name));
